@@ -7,6 +7,7 @@ import pytest
 
 import server
 from server import RunRecord, RunRegistry
+from run_store import persisted_run_values
 
 
 class FakeRunStore:
@@ -29,19 +30,7 @@ class FakeRunStore:
         if self.fail_save:
             raise OSError("synthetic storage failure")
         self.saved_statuses.append(record.status)
-        self.rows[record.run_id] = {
-            "run_id": record.run_id,
-            "goal": record.goal,
-            "start_url": record.start_url,
-            "session_id": record.session_id,
-            "max_steps": record.max_steps,
-            "status": record.status,
-            "created_at": datetime.fromtimestamp(record.created_at, timezone.utc),
-            "started_at": datetime.fromtimestamp(record.started_at, timezone.utc) if record.started_at else None,
-            "finished_at": datetime.fromtimestamp(record.finished_at, timezone.utc) if record.finished_at else None,
-            "result": record.result,
-            "error": record.error,
-        }
+        self.rows[record.run_id] = persisted_run_values(record)
 
     async def get(self, run_id):
         return self.rows.get(run_id)
@@ -55,6 +44,8 @@ class FakeRunStore:
                 row["finished_at"] = datetime.now(timezone.utc)
                 recovered += 1
             row["session_id"] = None
+            if isinstance(row.get("result"), dict):
+                row["result"].pop("session_id", None)
         self.recovered = recovered
         return recovered
 
@@ -171,7 +162,9 @@ def test_run_status_can_be_loaded_after_memory_registry_is_lost():
     restored = asyncio.run(restored_registry.get(original.run_id))
     assert restored is not None
     assert restored.status == "completed"
-    assert restored.result == {"answer": "persisted"}
+    assert restored.result["answer"] == "persisted"
+    assert "trace" not in restored.result
+    assert "session_id" not in restored.result
 
 
 def test_cancelled_run_state_is_persisted(monkeypatch):
@@ -247,3 +240,40 @@ def test_run_goal_is_validated_before_persistence(monkeypatch, goal):
         assert store.rows == {}
 
     asyncio.run(exercise())
+
+
+
+def test_persisted_run_values_redact_secrets_and_drop_page_trace():
+    record = RunRecord(
+        run_id="d1d64b65-f91d-4a20-93e2-67b3b68c3d4a",
+        goal="Read page with API_KEY=sk-proj-ABCDEFGHIJKLMNOPQRSTUV and password=hunter2",
+        start_url="https://example.com/private?access_token=super-secret#fragment",
+        session_id="ephemeral-session-id",
+        max_steps=4,
+        status="completed",
+        result={
+            "status": "completed",
+            "session_id": "ephemeral-session-id",
+            "answer": "Authorization: Bearer abcdefghijklmnop password=letmein",
+            "url": "https://example.com/private?token=secret-value",
+            "title": "Public title",
+            "steps": 2,
+            "trace": [{"observation": "page body with private content"}],
+        },
+        error="seed phrase: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu",
+    )
+
+    values = persisted_run_values(record)
+    serialized = repr(values)
+
+    assert "sk-proj-ABCDEFGHIJKLMNOPQRSTUV" not in serialized
+    assert "hunter2" not in serialized
+    assert "abcdefghijklmnop" not in serialized
+    assert "letmein" not in serialized
+    assert "secret-value" not in serialized
+    assert "alpha beta gamma" not in serialized
+    assert values["session_id"] is None
+    assert "?" not in values["start_url"]
+    assert "trace" not in values["result"]
+    assert "session_id" not in values["result"]
+    assert values["result"]["answer"].find("[REDACTED]") >= 0

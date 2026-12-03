@@ -12,7 +12,7 @@ This Blueprint is configured for Render's free preview. Because this repository 
 - **Health check:** `GET /healthz` — safe readiness metadata only; it never returns credentials.
 - **Remote MCP:** `POST /mcp` — Streamable HTTP MCP transport for browser sessions, navigation, snapshots, clicks, form fill, keyboard, wait, back, screenshots, public search/fetch and session closure.
 - **Optional autonomous runner:** asynchronous `POST /api/agent/runs`, status and cancel endpoints. This requires a separate model-provider key. ChatGPT can orchestrate individual MCP tools without that optional key.
-- **Durable run history (optional):** set `NANOU_DATABASE_URL` to a dedicated PostgreSQL database. Run metadata/results are retained for 7 days (up to 500 records); active jobs become `interrupted` on restart and are never replayed automatically.
+- **Durable run history (optional):** set `NANOU_DATABASE_URL` to a dedicated PostgreSQL database. Redacted run summaries are retained for 7 days (up to 500 records); cookies, session IDs, page traces, URL query strings and detected secret-like values are excluded. Active jobs become `interrupted` on restart and are never replayed automatically.
 - **Hosting target:** the free Render Blueprint in `render.yaml`, as a preview only until runtime reliability is proven.
 
 ## Browser runtime and Opera companion
