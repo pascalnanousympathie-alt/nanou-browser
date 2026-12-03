@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import hmac
 import ipaddress
 import json
@@ -9,6 +10,7 @@ import re
 import socket
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import quote_plus, urlsplit
 from uuid import uuid4
@@ -21,6 +23,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from playwright.async_api import Browser, BrowserContext, Page, async_playwright
 from credential_vault import list_browser_credentials, load_browser_credential, normalize_https_origin
 from credential_approval import CredentialApprovalRegistry
+from run_store import PostgresRunStore, retention_days
 
 
 SERVICE_NAME = "Nanou Browser Agent"
@@ -85,6 +88,8 @@ def _max_queued_runs() -> int:
 
 
 MAX_TERMINAL_RUN_RECORDS = 100
+TERMINAL_RUN_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
+logger = logging.getLogger("nanou_browser_agent")
 
 
 def validate_public_url(url: str) -> str:
@@ -1064,6 +1069,29 @@ class RunRecord:
     error: str | None = None
     task: asyncio.Task[Any] | None = None
 
+    @classmethod
+    def from_row(cls, row: dict[str, Any]) -> "RunRecord":
+        def timestamp(value: Any) -> float | None:
+            if value is None:
+                return None
+            if isinstance(value, datetime):
+                return value.timestamp()
+            return float(value)
+
+        return cls(
+            run_id=str(row["run_id"]),
+            goal=str(row["goal"]),
+            start_url=row.get("start_url"),
+            session_id=row.get("session_id"),
+            max_steps=int(row["max_steps"]),
+            status=str(row["status"]),
+            created_at=timestamp(row["created_at"]) or time.time(),
+            started_at=timestamp(row.get("started_at")),
+            finished_at=timestamp(row.get("finished_at")),
+            result=row.get("result"),
+            error=row.get("error"),
+        )
+
     def public(self) -> dict[str, Any]:
         return {
             "run_id": self.run_id,
@@ -1091,13 +1119,47 @@ class RunRegistry:
         self.semaphore = asyncio.Semaphore(self.max_concurrent_runs)
         self._start_lock = asyncio.Lock()
         self._pending_admissions = 0
+        self.store: Any | None = None
+
+    @property
+    def storage_mode(self) -> str:
+        return "postgres" if self.store is not None else "memory"
+
+    async def startup(self) -> None:
+        dsn = os.environ.get("NANOU_DATABASE_URL", "").strip()
+        if self.store is None and dsn:
+            self.store = PostgresRunStore(dsn)
+        if self.store is not None:
+            try:
+                await self.store.open()
+                recovered = await self.store.recover_after_restart()
+                pruned = await self.store.prune()
+            except Exception:
+                await self.store.close()
+                self.store = None
+                raise
+            logger.info(
+                "Run history store ready; recovered=%s pruned=%s retention_days=%s",
+                recovered,
+                pruned,
+                retention_days(),
+            )
+
+    async def shutdown(self) -> None:
+        if self.store is not None:
+            await self.store.close()
+            self.store = None
+
+    async def _persist(self, record: RunRecord) -> None:
+        if self.store is not None:
+            await self.store.save(record)
 
     def _prune_records(self) -> None:
         terminal = sorted(
             (
                 record
                 for record in self.records.values()
-                if record.status in ("completed", "failed", "cancelled")
+                if record.status in TERMINAL_RUN_STATUSES
             ),
             key=lambda record: (record.finished_at or record.created_at, record.created_at),
         )
@@ -1107,6 +1169,8 @@ class RunRegistry:
     async def start(self, goal: str, start_url: str | None, session_id: str | None, max_steps: int) -> RunRecord:
         if not _model_key():
             raise RuntimeError("Autonomous runner is not configured: set NANOU_LLM_API_KEY in the service environment.")
+        if len(goal.strip()) < 3 or len(goal) > 4000:
+            raise ValueError("Goal must contain between 3 and 4000 characters.")
         if not session_id and not start_url:
             raise ValueError("Provide start_url or an existing session_id.")
         async with self._start_lock:
@@ -1120,6 +1184,7 @@ class RunRegistry:
             self._pending_admissions += 1
 
         reservation_active = True
+        record: RunRecord | None = None
         try:
             if start_url:
                 await _assert_public_url(start_url)
@@ -1135,8 +1200,17 @@ class RunRegistry:
                     max_steps=max(1, min(int(max_steps), MAX_AGENT_STEPS)),
                 )
                 self.records[record.run_id] = record
-                record.task = asyncio.create_task(self._run(record))
-                return record
+
+            # Persist the queued record before scheduling any browser action.
+            try:
+                await self._persist(record)
+            except Exception as exc:
+                self.records.pop(record.run_id, None)
+                logger.exception("Could not persist autonomous run before execution")
+                raise RuntimeError("Run history storage is unavailable; task was not started.") from exc
+
+            record.task = asyncio.create_task(self._run(record))
+            return record
         finally:
             if reservation_active:
                 async with self._start_lock:
@@ -1147,6 +1221,7 @@ class RunRegistry:
             record.status = "running"
             record.started_at = time.time()
             try:
+                await self._persist(record)
                 record.result = await _run_autonomous(
                     record.goal, record.start_url, record.session_id, record.max_steps
                 )
@@ -1161,19 +1236,37 @@ class RunRegistry:
             finally:
                 record.finished_at = time.time()
                 self._prune_records()
+                try:
+                    await self._persist(record)
+                    if self.store is not None and record.status in TERMINAL_RUN_STATUSES:
+                        await self.store.prune()
+                except Exception:
+                    logger.exception("Could not persist autonomous run final state")
 
-    def get(self, run_id: str) -> RunRecord | None:
-        return self.records.get(run_id)
+    async def get(self, run_id: str) -> RunRecord | None:
+        record = self.records.get(run_id)
+        if record is not None:
+            return record
+        if self.store is None:
+            return None
+        row = await self.store.get(run_id)
+        if row is None:
+            return None
+        record = RunRecord.from_row(row)
+        self.records[run_id] = record
+        self._prune_records()
+        return record
 
-    def cancel(self, run_id: str) -> bool:
-        record = self.get(run_id)
-        if record is None or record.status in ("completed", "failed", "cancelled"):
+    async def cancel(self, run_id: str) -> bool:
+        record = await self.get(run_id)
+        if record is None or record.status in TERMINAL_RUN_STATUSES:
             return False
         if record.task:
             record.task.cancel()
         record.status = "cancelled"
         record.finished_at = time.time()
         self._prune_records()
+        await self._persist(record)
         return True
 
 
@@ -1185,13 +1278,26 @@ def _json_value(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def app_lifespan(_server: Any):
+    await runs.startup()
+    try:
+        yield {}
+    finally:
+        await runs.shutdown()
+
+
 mcp = FastMCP(
     SERVICE_NAME,
+    lifespan=app_lifespan,
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     instructions=(
         "Nanou Browser provides a real isolated Chromium session and browser action tools. "
         "Use browser_snapshot to inspect before acting and verify outcomes after changes. "
-        "For multi-step autonomy, use browser_start_task and poll browser_task_status/result. "
+        "For multi-step autonomy, use browser_start_task and poll browser_task_status/result; PostgreSQL-backed run history survives restarts when configured. "
         "Saved login credentials are available only by ID and exact HTTPS origin; credential tools never return secret values or submit forms. "
         "The optional server-side planner needs NANOU_LLM_API_KEY; primitive tools can be driven by ChatGPT without it."
     ),
@@ -1360,7 +1466,7 @@ async def browser_start_task(
     session_id: str = "",
     max_steps: int = 12,
 ) -> dict[str, Any]:
-    """Start an asynchronous autonomous browser run. Returns run_id immediately; poll browser_task_status until completed/failed/cancelled."""
+    """Start an asynchronous autonomous browser run. Returns run_id immediately; poll browser_task_status until completed/failed/cancelled/interrupted."""
     try:
         record = await runs.start(goal, start_url or None, session_id or None, max_steps)
         return record.public()
@@ -1370,17 +1476,17 @@ async def browser_start_task(
 
 @mcp.tool()
 async def browser_task_status(run_id: str) -> dict[str, Any]:
-    """Poll the status and progress of an asynchronous browser run."""
-    record = runs.get(run_id)
+    """Poll the durable status and progress of an asynchronous browser run."""
+    record = await runs.get(run_id)
     if record is None:
-        return {"error": "Unknown run_id. The in-memory run registry is reset if the service restarts."}
+        return {"error": "Unknown run_id. Run history is available only when PostgreSQL persistence is configured and within its retention window."}
     return record.public()
 
 
 @mcp.tool()
 async def browser_task_cancel(run_id: str) -> dict[str, Any]:
     """Cancel a queued or running autonomous browser run."""
-    return {"run_id": run_id, "cancelled": runs.cancel(run_id)}
+    return {"run_id": run_id, "cancelled": await runs.cancel(run_id)}
 
 
 @mcp.custom_route("/api/credentials/authorize", methods=["POST"])
@@ -1414,6 +1520,8 @@ async def healthz(_: Request) -> Response:
             "api_key_configured": bool(_api_key()),
             "autonomous_model_configured": bool(_model_key()),
             "active_runs": sum(1 for run in runs.records.values() if run.status in ("queued", "running")),
+            "run_storage": runs.storage_mode,
+            "run_history_retention_days": retention_days(),
         }
     )
 
@@ -1442,7 +1550,7 @@ main{width:min(980px,94vw);margin:42px auto;padding:0 0 42px}.brand{display:flex
 <label for="credential-id">Saved credential ID</label><input id="credential-id" autocomplete="off" placeholder="Example: GITHUB">
 <div class="actions"><button id="authorize-credential">Approve one login fill</button></div>
 <p class="hint">Uses the service token above. Never enter a password, API key, OTP, or recovery code here. You must inspect the website and approve each use yourself.</p></section>
-<section class="panel wide"><h2 style="margin-top:0">Connect to ChatGPT</h2><p>Configure your ChatGPT MCP client to connect to <strong>/mcp</strong> and use the service token as a Bearer credential. Available tools include session create/status/close, navigation, snapshot, click, fill, keyboard, wait, screenshot, autonomous task start/status/cancel.</p><p class="hint">The service token is required for all browser control and run endpoints. The health probe is public and reveals no secrets. This prototype keeps sessions and run status in process memory; use one replica and do not depend on jobs surviving a restart.</p></section>
+<section class="panel wide"><h2 style="margin-top:0">Connect to ChatGPT</h2><p>Configure your ChatGPT MCP client to connect to <strong>/mcp</strong> and use the service token as a Bearer credential. Available tools include session create/status/close, navigation, snapshot, click, fill, keyboard, wait, screenshot, autonomous task start/status/cancel.</p><p class="hint">The service token is required for all browser control and run endpoints. The health probe is public and reveals no secrets. Browser sessions are process-bound. When NANOU_DATABASE_URL is configured, run history/results persist in PostgreSQL for seven days; unfinished runs become interrupted on restart and are never replayed automatically.</p></section>
 </div></main>
 <script>
 (function(){
@@ -1467,7 +1575,7 @@ if(!token||!goal||!url){showStatus("Missing input");showOutput("Enter the API to
 el("run").disabled=true;showStatus("Starting…");showOutput("Submitting task…");
 try{const d=await request("/api/agent/runs",{method:"POST",headers:auth(),body:JSON.stringify({goal:goal,start_url:url,max_steps:Number(el("steps").value||12)})});activeRun=d.run_id;el("runid").textContent="Run ID: "+activeRun;el("cancel").disabled=false;showStatus(d.status);showOutput(d);if(pollHandle)clearInterval(pollHandle);pollHandle=setInterval(poll,1800);await poll()}catch(e){showStatus("Could not start");showOutput(e.message)}finally{el("run").disabled=false}
 });
-async function poll(){if(!activeRun)return;try{const d=await request("/api/agent/runs/"+activeRun,{headers:auth()});showStatus(d.status);showOutput(d.result||d.error||d);if(["completed","failed","cancelled"].includes(d.status)){clearInterval(pollHandle);pollHandle=null;el("cancel").disabled=true}}catch(e){showStatus("Polling error");showOutput(e.message);clearInterval(pollHandle);pollHandle=null}}
+async function poll(){if(!activeRun)return;try{const d=await request("/api/agent/runs/"+activeRun,{headers:auth()});showStatus(d.status);showOutput(d.result||d.error||d);if(["completed","failed","cancelled","interrupted"].includes(d.status)){clearInterval(pollHandle);pollHandle=null;el("cancel").disabled=true}}catch(e){showStatus("Polling error");showOutput(e.message);clearInterval(pollHandle);pollHandle=null}}
 el("cancel").addEventListener("click",async function(){if(!activeRun)return;try{const d=await request("/api/agent/runs/"+activeRun+"/cancel",{method:"POST",headers:auth(),body:"{}"});showStatus(d.status);showOutput(d)}catch(e){showOutput(e.message)}});
 el("clear").addEventListener("click",function(){activeRun=null;el("runid").textContent="";showStatus("Idle");showOutput("Task results appear here.");el("cancel").disabled=true;if(pollHandle)clearInterval(pollHandle);pollHandle=null});
 })();
@@ -1503,7 +1611,7 @@ async def create_run_http(request: Request) -> Response:
 
 @mcp.custom_route("/api/agent/runs/{run_id}", methods=["GET"])
 async def get_run_http(request: Request) -> Response:
-    record = runs.get(request.path_params["run_id"])
+    record = await runs.get(request.path_params["run_id"])
     if record is None:
         return JSONResponse({"error": "Unknown run_id."}, status_code=404)
     return JSONResponse(record.public())
@@ -1512,10 +1620,10 @@ async def get_run_http(request: Request) -> Response:
 @mcp.custom_route("/api/agent/runs/{run_id}/cancel", methods=["POST"])
 async def cancel_run_http(request: Request) -> Response:
     run_id = request.path_params["run_id"]
-    if not runs.get(run_id):
+    if not await runs.get(run_id):
         return JSONResponse({"error": "Unknown run_id."}, status_code=404)
-    runs.cancel(run_id)
-    record = runs.get(run_id)
+    await runs.cancel(run_id)
+    record = await runs.get(run_id)
     return JSONResponse(record.public() if record else {"error": "Unknown run_id."})
 
 
