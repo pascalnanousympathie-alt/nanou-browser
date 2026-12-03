@@ -23,6 +23,7 @@ This is the primary Nanou Browser web service. It provides a browser-based contr
 - `NANOU_BROWSER_CDP_URL` — optional loopback-only Chrome/Opera DevTools endpoint for local tests. Never expose a CDP port publicly; otherwise the service launches Chromium itself.
 - `NANOU_DATABASE_URL` — optional PostgreSQL connection URL stored only in the host secret store. When configured, queued/running/completed run records and results persist across service restarts; without it, history remains process-local. The queue/concurrency semaphore remains process-local, so keep the preview to one service instance.
 - `NANOU_RUN_RETENTION_DAYS` — history retention (1–30 days, default 7); the store also caps retained rows at 500.
+- Persisted content is minimized and redacted: no cookies, session IDs, page traces, URL query strings, or detected secret-like values. Secret detection is best-effort; do not enter passwords, OTPs, seed phrases, or API keys in task prompts.
 
 ## Scoped saved browser credentials
 
