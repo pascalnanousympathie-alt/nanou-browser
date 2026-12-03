@@ -21,6 +21,8 @@ This is the primary Nanou Browser web service. It provides a browser-based contr
 - Completed, failed and cancelled run records are pruned to the latest 100 entries.
 - `NANOU_MAX_SESSIONS` — optional browser-session cap (1–8); default `8`; preview uses `1` to reduce memory pressure.
 - `NANOU_BROWSER_CDP_URL` — optional loopback-only Chrome/Opera DevTools endpoint for local tests. Never expose a CDP port publicly; otherwise the service launches Chromium itself.
+- `NANOU_DATABASE_URL` — optional PostgreSQL connection URL stored only in the host secret store. When configured, queued/running/completed run records and results persist across service restarts; without it, history remains process-local. The queue/concurrency semaphore remains process-local, so keep the preview to one service instance.
+- `NANOU_RUN_RETENTION_DAYS` — history retention (1–30 days, default 7); the store also caps retained rows at 500.
 
 ## Scoped saved browser credentials
 
@@ -61,7 +63,7 @@ The repository root `render.yaml` configures `nanou-browser-agent` from the root
 
 After deployment, obtain the token through Render's protected environment UI and configure it in the MCP client as bearer authentication. Never post it in ChatGPT, issues, logs, screenshots or commits. `NANOU_LLM_API_KEY` is optional and should only be enabled when the separate server-side autonomous runner is needed. Without it, an external ChatGPT/MCP-capable LLM can orchestrate direct browser tools.
 
-**Preview limitations:** free instances can sleep, Chromium can exceed the 512 MB memory budget, and session/run registries are in-process and are lost on restart. Do not call it production-ready until memory, cold start, restarts, free-tier sleeping and session behaviour have been tested.
+**Preview limitations:** free instances can sleep and Chromium can exceed the 512 MB memory budget. Browser sessions remain process-local and are invalidated on restart. With `NANOU_DATABASE_URL`, run history/results persist; queued/running jobs are marked `interrupted` on restart and are never replayed automatically. Without the database secret, run history remains in process memory. Do not call it production-ready until memory, cold start, restarts, free-tier sleeping and session behaviour have been tested.
 
 ## Free-only web UI operation
 
