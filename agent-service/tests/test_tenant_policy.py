@@ -32,7 +32,7 @@ def test_policy_covers_exact_server_tool_set():
             for d in node.decorator_list
         )
     }
-    assert len(ALL_TOOLS) == 25
+    assert len(ALL_TOOLS) == 32
     assert ALL_TOOLS == tools
 
 

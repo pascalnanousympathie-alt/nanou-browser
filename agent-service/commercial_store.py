@@ -110,7 +110,7 @@ class SandboxLedger:
 
     @staticmethod
     def _ensure_account(db, owner):
-        db.execute("INSERT OR IGNORE INTO accounts(account_id) VALUES (?)", (owner,))
+        db.execute("INSERT INTO accounts(account_id) VALUES (?) ON CONFLICT(account_id) DO NOTHING", (owner,))
 
     @staticmethod
     def _state(db, owner, stamp, month):
@@ -143,7 +143,7 @@ class SandboxLedger:
             if state["plan"] == "free" and state["remaining"] == 0:
                 return {**state, "allowed": False}
             db.execute("""INSERT INTO monthly_usage(account_id,month,used) VALUES (?,?,1)
-                       ON CONFLICT(account_id,month) DO UPDATE SET used=used+1""", (owner, month))
+                       ON CONFLICT(account_id,month) DO UPDATE SET used=monthly_usage.used+1""", (owner, month))
             return {**self._state(db, owner, stamp, month), "allowed": True}
 
     def create_intent(self, owner: str, request_key: str, provider: str, now: datetime) -> dict:

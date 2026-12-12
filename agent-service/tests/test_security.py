@@ -148,6 +148,8 @@ def test_authenticated_mcp_initialize_and_tools_list(monkeypatch):
                             "browser_select",
                             "browser_check",
                             "browser_scroll",
+                            "browser_tabs_list", "browser_tab_create", "browser_tab_switch",
+                            "browser_tab_close", "browser_reload", "browser_find_text", "browser_resize_viewport",
                         } <= tool_names
 
                         # Verify UI discovery and content over the same authenticated

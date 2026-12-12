@@ -47,13 +47,13 @@ def admin_dashboard(ledger: SandboxLedger, ctx: VerifiedAdminContext, now: datet
     stamp, month = _time(now)
     with ledger._transaction() as db:
         account_count, active_pro = db.execute(
-            "SELECT count(*), coalesce(sum(sandbox_pro_until > ?),0) FROM accounts", (stamp,)
+            "SELECT count(*), coalesce(sum(CASE WHEN sandbox_pro_until > ? THEN 1 ELSE 0 END),0) FROM accounts", (stamp,)
         ).fetchone()
         usage = db.execute(
             "SELECT coalesce(sum(used),0) FROM monthly_usage WHERE month=?", (month,)
         ).fetchone()[0]
         order_count, settled_count = db.execute(
-            "SELECT count(*),coalesce(sum(settled_at IS NOT NULL),0) FROM sandbox_orders"
+            "SELECT count(*),coalesce(sum(CASE WHEN settled_at IS NOT NULL THEN 1 ELSE 0 END),0) FROM sandbox_orders"
         ).fetchone()
     # No real revenue, identities, tokens or browser content in this view.
     return {"environment": "sandbox", "accounts": account_count,

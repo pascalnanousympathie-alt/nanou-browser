@@ -108,3 +108,11 @@ The supported Debian PRoot invocation aborted with tracee/event.c assertion
 IS_IN_SYSENTER before tests. Full supported-environment regression is still
 required; no security gate was removed. The preview service stays on its
 existing branch with autoDeploy disabled.
+
+## Work-style capability expansion
+
+See WORK_PARITY_ROADMAP.md for the 32-tool development inventory, remaining
+60 proposed tools and release gates. The new PostgreSQL sandbox ledger is
+an independently testable backend; it is not yet wired to hosted MCP,
+public OAuth or real merchant payment operations. Owner preview remains
+single-owner. Do not deploy this branch before the required isolation review.

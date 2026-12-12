@@ -1,0 +1,86 @@
+# Nanou Browser Work-style capabilities - development roadmap
+
+Target: 92 proposed tools (25 existing + 67 proposed), not a claim of parity
+with another product's private APIs. This branch does not change the deployed
+owner preview, plugin visibility, merchant credentials or production.
+
+## Delivery state
+
+- 25 tools remain installed in the existing owner preview.
+- 7 new development MCP tools: browser_tabs_list, browser_tab_create,
+  browser_tab_switch, browser_tab_close, browser_reload, browser_find_text,
+  browser_resize_viewport. Total source tool definitions: 32.
+- Interactive panel supports explicit managed tab listing, opening, switching,
+  closing and GET-style reload. It clears prior screenshots/form state when
+  switching tabs. Page-change approval revocation remains owner-scoped.
+- PostgreSQL sandbox billing backend reuses the previously tested ledger,
+  dashboard and ownership contract. Dedicated schema and database name,
+  transactional advisory lock, idempotent sandbox settlement, concurrent quota
+  cap and reopen tests. It is not imported by the hosted service.
+- Public tenant gate explicitly classifies all 32 tools. Newly introduced
+  multi-tab actions are disabled in the sandbox gate until real per-tenant
+  ownership enforcement and active-run coordination are integrated.
+- No public live-streaming, filesystem, cloud-computer, agent scheduling or
+  credential storage endpoints are enabled by these changes.
+
+## Remaining proposed tools (60; not implemented by this delivery)
+
+| Track | Tools | Mandatory dependency |
+|---|---|---|
+| Navigation | browser_forward, browser_history, browser_hover, browser_drag, browser_click_coordinates | Proven bounded context/history; no POST replay, blind consequential clicks or drag bypass |
+| Live/manual | browser_live_view, browser_takeover, browser_release_control, browser_event_stream | Authenticated short-lived UI channel, manual lease and agent exclusion, event redaction |
+| Profiles | browser_login_request, browser_login_status, browser_profile_create, browser_profile_list, browser_profile_save, browser_profile_restore, browser_profile_revoke, browser_clear_site_data | User-approved login/consent, encrypted per-owner storage and exact HTTPS origin; no raw state in model output |
+| Files | browser_upload, browser_download, file_list, file_read, file_write, file_create, file_move, file_copy, file_search, file_info, file_edit, file_archive, file_extract | Private per-user workspace, explicit grant, bounded transfers, path and link checks, malware/archive validation, review of mutations |
+| Compute | terminal_execute, terminal_status, terminal_stop, code_execute, process_list, build_project, run_tests, git_status, git_diff, git_commit | Separate authenticated isolated worker with CPU/RAM/time/egress budgets; no shared host shell or home directory |
+| Agent | agent_plan, agent_pause, agent_resume, agent_progress, agent_history, agent_checkpoint, agent_retry, agent_schedule, agent_subtask, agent_approval_request, agent_approval_status | Durable tenant-scoped jobs, explicit recovery without replay, cancellation, metering, concurrency and human approval |
+| Connectors | connector_list, connector_status, connector_tools_list, connector_invoke | User-granted credentials per connector/tenant, action-specific scopes and confirmation; no arbitrary connector URL or shared token |
+| Artifacts | document_create, spreadsheet_create, presentation_create, pdf_create, artifact_export | Bounded isolated artifact worker, safe file references and output validation |
+
+## Public P0 gates
+
+1. Separate public OAuth resource and tenant identity validation. Existing owner
+   tokens and server-wide saved credentials must not be valid public privileges.
+2. Bind session/run/profile/workspace ownership inside the actual operations,
+   not only a pre-dispatch table. Review stale identifiers, concurrency, queued
+   runs, profile restore and browser context isolation.
+3. Connect an approved dedicated database and deploy a metered public runtime
+   only after independent review. The new PostgreSQL sandbox backend uses a
+   global advisory transaction lock and short-lived connections for correctness
+   testing; scalable production needs bounded pooling and finer-grained locks.
+4. Implement manual takeover before allowing interactive login; prevent agent
+   action and screenshots during secret entry. Keep credentials and OAuth
+   consent out of model prompts and logs.
+5. Keep one-credit-per-attempt policy tentative for complex operations. Batch,
+   autonomous and compute resources require additional bounded accounting.
+6. Separate Papi sandbox shop/keys, authenticated checkout read-back, refunds
+   and reconciliation. Free 1,000/month and Pro USD 5/month remain the target;
+   confirm the MGA quote and actual renewal rules before a commercial launch.
+7. Validate all new tools on real isolated Chromium and the target MCP host.
+   Do not equate source tool count, synthetic unit tests or MCP discovery with
+   installed live capabilities.
+8. Finish terms, privacy and abuse controls; review and obtain publication
+   approval. No auto-deploy to the existing owner preview.
+
+## Verification notes
+
+Baseline 80f4116: 198 Python tests passed under Debian Python 3.13.5.
+The previous Android Termux hardlink/MCP import failures are environmental.
+A test-only PRoot compatibility invocation resolved the earlier tracer
+assertion; no browser or hosted security setting was changed.
+
+The PostgreSQL 18.2 test cluster was created under a private, separate local
+directory; TCP listening disabled, only a private Unix socket, synthetic
+accounts and payment data. The test process stopped that cluster afterward.
+First integration exposed a PostgreSQL ambiguous upsert column. Qualifying
+monthly_usage.used fixed it without changing credit semantics. PostgreSQL
+integration and SQLite commercial contract: 34 passed.
+
+The new navigation regression initially exposed outdated credential-route
+mock fixtures lacking a lock and stable identity. Fixtures were updated to
+mirror BrowserSession; assertions and auth gates remain. Added a test that
+rejects a replaced session after DNS validation. Targeted Debian credential,
+navigation and tenant policy suites: 42 passed. JavaScript MCP panel: 1 passed.
+
+Full supported-environment regression and final code/remote ref verification
+are recorded at delivery. Real Chromium E2E is still required; no installed
+browser binary was found in the tested environment.

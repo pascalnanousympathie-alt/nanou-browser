@@ -26,6 +26,7 @@ from credential_vault import list_browser_credentials, load_browser_credential, 
 from credential_approval import CredentialApprovalRegistry
 from run_store import PostgresRunStore, retention_days
 from oauth_resource import configured_oauth
+from advanced_navigation import AdvancedNavigation
 
 
 SERVICE_NAME = "Nanou Browser Agent"
@@ -169,6 +170,7 @@ class BrowserSession:
     created_at: float = field(default_factory=time.time)
     last_used_at: float = field(default_factory=time.time)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    managed_tabs: dict[str, Page] = field(default_factory=dict)
 
 
 class BrowserPool:
@@ -623,6 +625,8 @@ class BrowserPool:
 
 
 pool = BrowserPool()
+def _advanced_navigation() -> AdvancedNavigation:
+    return AdvancedNavigation(pool, _assert_public_url, credential_approvals.revoke_session)
 
 
 def validate_local_cdp_url(url: str) -> str:
@@ -1576,6 +1580,70 @@ async def browser_session_close(session_id: str) -> dict[str, Any]:
     return {"session_id": session_id, "closed": await pool.close(session_id)}
 
 
+
+@mcp.tool()
+async def browser_tabs_list(session_id: str) -> dict[str, Any]:
+    """List only explicitly managed tabs inside the specified browser session."""
+    try:
+        return await _advanced_navigation().list_tabs(session_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_tab_create(session_id: str, url: str) -> dict[str, Any]:
+    """Open a public HTTP(S) URL in a new managed tab and make it active."""
+    try:
+        return await _advanced_navigation().create_tab(session_id, url)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_tab_switch(session_id: str, tab_id: str) -> dict[str, Any]:
+    """Make a managed tab in this same browser session active."""
+    try:
+        return await _advanced_navigation().switch_tab(session_id, tab_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_tab_close(session_id: str, tab_id: str) -> dict[str, Any]:
+    """Close a managed tab, retaining at least one managed tab in the session."""
+    try:
+        return await _advanced_navigation().close_tab(session_id, tab_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_reload(session_id: str) -> dict[str, Any]:
+    """Navigate freshly to the current public URL without replaying a POST form."""
+    try:
+        return await _advanced_navigation().reload_get(session_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_find_text(session_id: str, query: str) -> dict[str, Any]:
+    """Count literal case-insensitive matches in bounded visible body text."""
+    try:
+        return await _advanced_navigation().find_text(session_id, query)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_resize_viewport(session_id: str, width: int, height: int) -> dict[str, Any]:
+    """Resize the active viewport within fixed resource bounds."""
+    try:
+        return await _advanced_navigation().resize(session_id, width, height)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
 @mcp.tool()
 async def browser_credential_status() -> dict[str, Any]:
     """List saved login credential IDs and HTTPS origins only; never returns usernames or secret values."""
@@ -1643,10 +1711,13 @@ async def authorize_saved_login(request: Request) -> Response:
         credential_id = str(body.get("credential_id", ""))
         credential = load_browser_credential(credential_id)
         session = pool.get(session_id)
-        if _page_https_origin(session.page.url) != credential.origin:
-            raise ValueError("Browser session is not on this credential's allowlisted origin.")
-        await _assert_public_url(credential.origin + "/")
-        return JSONResponse(credential_approvals.approve(session_id, credential_id))
+        async with session.lock:
+            if _page_https_origin(session.page.url) != credential.origin:
+                raise ValueError("Browser session is not on this credential's allowlisted origin.")
+            await _assert_public_url(credential.origin + "/")
+            if pool.get(session_id) is not session or _page_https_origin(session.page.url) != credential.origin:
+                raise ValueError("Browser session changed before approval.")
+            return JSONResponse(credential_approvals.approve(session_id, credential_id))
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception:

@@ -12,12 +12,14 @@ from uuid import UUID
 
 from commercial_store import SandboxLedger, _account
 
-# All 25 current tools are explicitly classified. Unknown tools fail closed.
+# All current tools are explicitly classified. Unknown tools fail closed.
 SESSION_REQUIRED = frozenset({
     "browser_session_status", "browser_navigate", "browser_snapshot",
     "browser_click", "browser_fill", "browser_press", "browser_wait",
     "browser_back", "browser_form_controls", "browser_select", "browser_check",
     "browser_scroll", "browser_screenshot", "browser_session_close",
+    "browser_tabs_list", "browser_tab_create", "browser_tab_switch", "browser_tab_close",
+    "browser_reload", "browser_find_text", "browser_resize_viewport",
 })
 RUN_REQUIRED = frozenset({"browser_task_status", "browser_task_cancel"})
 SESSION_OPTIONAL = frozenset({"browser_open_ui", "browser_start_task"})
@@ -29,11 +31,15 @@ NO_RESOURCE = frozenset({
 OWNER_ONLY = frozenset({"browser_credential_status", "browser_fill_saved_login"})
 FREE_HOUSEKEEPING = frozenset({
     "browser_open_ui", "browser_session_status", "browser_task_status",
-    "browser_session_close", "browser_task_cancel",
+    "browser_session_close", "browser_task_cancel", "browser_tabs_list", "browser_tab_close",
 })
 # Autonomous execution and multi-fetch need separate cost/rate budgets before
 # deployment. They are gated rather than granting unmetered underlying work.
-NOT_READY = frozenset({"browser_run_task", "browser_start_task", "browser_fetch_many"})
+NOT_READY = frozenset({
+    "browser_run_task", "browser_start_task", "browser_fetch_many",
+    "browser_tabs_list", "browser_tab_create", "browser_tab_switch", "browser_tab_close",
+    "browser_reload", "browser_find_text", "browser_resize_viewport",
+})
 ALL_TOOLS = SESSION_REQUIRED | RUN_REQUIRED | SESSION_OPTIONAL | NO_RESOURCE | OWNER_ONLY
 
 
@@ -79,8 +85,8 @@ class SandboxTenantGate:
         resource_id = _resource(resource_id)
         with self.ledger._transaction() as db:
             self.ledger._ensure_account(db, ctx.account)
-            db.execute("""INSERT OR IGNORE INTO sandbox_resource_ownership(kind,resource_id,owner)
-                       VALUES (?,?,?)""", (kind, resource_id, ctx.account))
+            db.execute("""INSERT INTO sandbox_resource_ownership(kind,resource_id,owner)
+                       VALUES (?,?,?) ON CONFLICT(kind,resource_id) DO NOTHING""", (kind, resource_id, ctx.account))
             row = db.execute("""SELECT owner FROM sandbox_resource_ownership
                              WHERE kind=? AND resource_id=?""", (kind, resource_id)).fetchone()
             if row[0] != ctx.account:
