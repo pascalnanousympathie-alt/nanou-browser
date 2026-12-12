@@ -84,3 +84,10 @@ navigation and tenant policy suites: 42 passed. JavaScript MCP panel: 1 passed.
 Full supported-environment regression and final code/remote ref verification
 are recorded at delivery. Real Chromium E2E is still required; no installed
 browser binary was found in the tested environment.
+
+Final regression for this delivery: Debian Python 3.13.5, 208 passed,
+3 skipped (dedicated database tests; separately executed and passed all 3),
+1 existing Starlette/httpx deprecation warning; JavaScript panel 1 passed.
+Database integration plus SQLite commercial tests: 34 passed. Source
+syntax, MCP inventory (32), targeted staged-diff checks and clean working
+tree verified. No real Chromium E2E, Docker image build or deployment.
