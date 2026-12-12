@@ -77,9 +77,11 @@ class Workspace:
     @contextmanager
     def _directory(self, parts=()):
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-        fd = os.open(self.root, flags)
+        # Walk from the filesystem root using dir-fds and no-follow at
+        # every segment, not just the final filename.
+        fd = os.open("/", flags)
         try:
-            for part in parts:
+            for part in (*self.root.parts[1:], *parts):
                 next_fd = os.open(part, flags, dir_fd=fd)
                 os.close(fd)
                 fd = next_fd
