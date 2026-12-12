@@ -143,7 +143,36 @@ def test_authenticated_mcp_initialize_and_tools_list(monkeypatch):
                             "browser_session_close",
                             "browser_credential_status",
                             "browser_fill_saved_login",
+                            "browser_open_ui",
+                            "browser_form_controls",
+                            "browser_select",
+                            "browser_check",
+                            "browser_scroll",
                         } <= tool_names
+
+                        # Verify UI discovery and content over the same authenticated
+                        # MCP transport lifecycle; do not restart its session manager.
+                        tool = next(x for x in listed.tools if x.name == "browser_open_ui")
+                        meta = tool.model_dump(by_alias=True).get("_meta") or {}
+                        assert meta.get("ui", {}).get("resourceUri") == server.MCP_APP_URI
+                        assert meta.get("openai/outputTemplate") == server.MCP_APP_URI
+                        resources = await session.list_resources()
+                        assert any(str(r.uri) == server.MCP_APP_URI for r in resources.resources)
+                        data = await session.read_resource(server.MCP_APP_URI)
+                        assert len(data.contents) == 1
+                        content = data.contents[0].model_dump(by_alias=True)
+                        assert content.get("mimeType") == "text/html;profile=mcp-app"
+                        html = content.get("text", "")
+                        for marker in (
+                            "ui/initialize",
+                            "ui/notifications/initialized",
+                            '"tools/call"',
+                            "browser_session_create",
+                            "browser_form_controls",
+                            "browser_screenshot",
+                            "window.parent.postMessage",
+                        ):
+                            assert marker in html
 
     asyncio.run(exercise_mcp_client())
 
