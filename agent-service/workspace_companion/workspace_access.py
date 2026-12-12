@@ -171,6 +171,99 @@ class Workspace:
         return {"path": path, "base_sha256": old["sha256"], "proposed_sha256": digest(data),
                 "diff": diff[:16000], "truncated": len(diff) > 16000, "applied": False}
 
+    def replace_owner_approved(
+        self, path: str, text: str, base_sha256: str, approved_sha256: str
+    ) -> dict:
+        """Owner-local CLI only, for a quiescent workspace; never exposed to MCP.
+
+        Require the exact reviewed old and proposed digests. Advisory locking
+        coordinates cooperative writers; no POSIX rename is a cross-process
+        compare-and-swap. The owner must stop other writers before invoking.
+        """
+        import fcntl
+        import secrets
+
+        parts = _parts(path)
+        data = text.encode("utf-8")
+        _check_text(data)
+        if not re.fullmatch(r"[a-f0-9]{64}", base_sha256):
+            raise ValueError("A reviewed base SHA-256 is required.")
+        if digest(data) != approved_sha256:
+            raise ValueError("Proposed content changed after owner review.")
+
+        with self._directory(parts[:-1]) as parent:
+            name = parts[-1]
+            original = os.open(
+                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent
+            )
+            temporary = None
+            try:
+                fcntl.flock(original, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                before = os.fstat(original)
+                if (
+                    not stat.S_ISREG(before.st_mode)
+                    or before.st_nlink != 1
+                    or before.st_uid != os.geteuid()
+                    or before.st_size > MAX_BYTES
+                    or before.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX | 0o022)
+                ):
+                    raise ValueError("Target is not an owner-controlled regular text file.")
+
+                def read_original():
+                    os.lseek(original, 0, os.SEEK_SET)
+                    with os.fdopen(os.dup(original), "rb") as stream:
+                        return stream.read(MAX_BYTES + 1)
+
+                def fingerprint(info):
+                    return (
+                        info.st_dev, info.st_ino, info.st_mode, info.st_uid,
+                        info.st_gid, info.st_nlink, info.st_size,
+                        info.st_mtime_ns, info.st_ctime_ns,
+                    )
+
+                old = read_original()
+                _check_text(old)
+                if digest(old) != base_sha256:
+                    raise ValueError("Base changed after owner review; preview again.")
+                if old == data:
+                    return {"path": path, "sha256": base_sha256, "changed": False}
+
+                candidate = ".nanou-edit-" + secrets.token_hex(16)
+                fd = os.open(
+                    candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600, dir_fd=parent,
+                )
+                temporary = candidate
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fchmod(stream.fileno(), stat.S_IMODE(before.st_mode))
+                    os.fsync(stream.fileno())
+
+                # Recheck identity, metadata and content immediately before
+                # replacement. A non-cooperative concurrent writer is outside
+                # the supported local-owner threat model.
+                current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if (
+                    fingerprint(current) != fingerprint(before)
+                    or fingerprint(os.fstat(original)) != fingerprint(before)
+                    or digest(read_original()) != base_sha256
+                    or fingerprint(os.fstat(original)) != fingerprint(before)
+                    or fingerprint(os.stat(name, dir_fd=parent, follow_symlinks=False)) != fingerprint(before)
+                ):
+                    raise ValueError("Target changed during review; no replacement performed.")
+                os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+                temporary = None
+                os.fsync(parent)
+                result = self.read(path)
+                if result["sha256"] != approved_sha256:
+                    raise RuntimeError("Post-write verification failed; inspect the local file.")
+                return {"path": path, "sha256": result["sha256"], "changed": True}
+            finally:
+                if temporary is not None:
+                    os.unlink(temporary, dir_fd=parent)
+                os.close(original)
+
     def create_owner_approved(self, path: str, text: str, approved_sha256: str) -> dict:
         """Local operator CLI only. Atomically create a new file; never overwrite."""
         parts = _parts(path)
