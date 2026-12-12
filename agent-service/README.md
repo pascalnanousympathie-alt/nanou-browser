@@ -67,6 +67,57 @@ to work even when the view cannot be mounted.
   inferred from GitHub CI success. Deployment, merging, publication,
   secret changes or account-level auth changes need explicit approval.
 
+## Owner-scoped OAuth for ChatGPT preview
+
+The existing API bearer token remains mandatory for owner REST operations.
+An optional OAuth resource-server adapter accepts only signed RS256/ES256
+access tokens issued by a separately trusted OAuth authorization server to
+the exact MCP resource, one authorized owner subject, one registered client
+and one scope. It exposes RFC 9728 protected-resource metadata and an
+appropriate Bearer challenge, but does not implement or impersonate an
+authorization server. It rejects wrong issuer/audience/owner/client/scope,
+expired tokens, tokens with lifetime over one hour, symmetric algorithms,
+and untrusted signing keys. OAuth tokens cannot call the REST credential
+approval endpoints. The current preview is single-owner, not multi-tenant.
+
+Configure **all** of these only in the isolated preview host, after the
+owner has selected a trusted authorization provider:
+
+| Host variable | Meaning |
+| --- | --- |
+| NANOU_OAUTH_ISSUER | Exact HTTPS issuer from the trusted provider metadata |
+| NANOU_OAUTH_JWKS_URL | Provider's public JWKS HTTPS URL on the issuer origin |
+| NANOU_OAUTH_RESOURCE | Exact preview HTTPS endpoint ending in /mcp |
+| NANOU_OAUTH_OWNER_SUB | Immutable subject of the authorized owner |
+| NANOU_OAUTH_CLIENT_ID | Exact authorized ChatGPT OAuth client identifier |
+| NANOU_OAUTH_SCOPE | Dedicated MCP permission, e.g. nanou:mcp |
+
+The provider must support OAuth authorization-code + S256 PKCE and a
+ChatGPT-supported client identification/registration method, consent,
+the exact resource audience and the configured access-token scope.
+It must include a signed client_id or azp, sub, scope, iss, aud, iat,
+exp, and publish a signing key with a unique kid. Do not accept ID tokens,
+unscoped access tokens, or a broad third-party API audience.
+Do not copy credentials into chat, Git, screenshots, logs, or tool output.
+The owner performs provider sign-in, MFA, consent and any required client
+registration. Incomplete or invalid configuration disables OAuth without
+weakening legacy bearer protection. Signing-key retrieval is bounded,
+HTTPS-only, redirect-free and cached. No tokens or user claims are stored
+by the verifier.
+
+Validation before calling the preview ready:
+1. Confirm the actual registered issuer metadata, S256, callback URI and
+   client settings against the current ChatGPT management page.
+2. Check public protected-resource metadata and 401 challenge.
+3. Verify actual issuer/audience/owner/client/scope signature validation
+   and authenticated MCP initialize, tools/list and resources/read.
+4. Verify browser_open_ui and harmless control actions inside ChatGPT.
+5. Confirm REST owner approvals remain protected.
+
+Provider provisioning/consent is a distinct gate; unit tests with generated
+keys do not prove a live ChatGPT connection. Do not use an authorization
+provider or database belonging to another Nanou project.
+
 ## Scoped saved browser credentials
 
 Nanou Browser can optionally fill a saved website login without exposing the username or password to the AI model. Configure each credential only in the hosting provider's protected environment/secret settings; never place actual values in Git, this README, a browser task, issue comments, screenshots or ChatGPT.
