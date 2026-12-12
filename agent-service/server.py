@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
+from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
 from uuid import uuid4
 
@@ -27,6 +28,7 @@ from run_store import PostgresRunStore, retention_days
 
 
 SERVICE_NAME = "Nanou Browser Agent"
+MCP_APP_URI = "ui://nanou-browser/control.html"
 SESSION_TTL_SECONDS = 30 * 60
 BROWSER_CONNECT_TIMEOUT_SECONDS = 12
 BROWSER_CONTEXT_CREATE_TIMEOUT_SECONDS = 7
@@ -1371,6 +1373,41 @@ mcp = FastMCP(
         "The optional server-side planner needs NANOU_LLM_API_KEY; primitive tools can be driven by ChatGPT without it."
     ),
 )
+
+
+
+@mcp.resource(
+    MCP_APP_URI,
+    name="Nanou Browser visual control",
+    description="Self-contained interactive browser control panel for MCP Apps hosts.",
+    mime_type="text/html;profile=mcp-app",
+)
+def browser_control_html() -> str:
+    """Serve the offline HTML UI through the authenticated MCP resource transport."""
+    return Path(__file__).with_name("browser_ui.html").read_text(encoding="utf-8")
+
+
+@mcp.tool(
+    meta={
+        "ui": {"resourceUri": MCP_APP_URI},
+        "openai/outputTemplate": MCP_APP_URI,
+        "openai/toolInvocation/invoking": "Opening Nanou Browser controls",
+        "openai/toolInvocation/invoked": "Nanou Browser control panel ready",
+    }
+)
+async def browser_open_ui(session_id: str = "") -> dict[str, Any]:
+    """Open the interactive Nanou Browser control panel in a compatible ChatGPT/MCP Apps host."""
+    if session_id:
+        try:
+            session = await pool.status(session_id)
+            return {"session_id": session_id, "url": session["url"], "status": "connected"}
+        except ValueError:
+            return {"status": "no_active_session", "hint": "Create or provide an active browser session."}
+    return {
+        "status": "ready",
+        "ui_resource": MCP_APP_URI,
+        "hint": "Use the controls to create a Chromium session, inspect and fill a public web page.",
+    }
 
 
 @mcp.tool()

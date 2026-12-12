@@ -26,6 +26,47 @@ This is the primary Nanou Browser web service. It provides a browser-based contr
 - `NANOU_RUN_RETENTION_DAYS` — history retention (1–30 days, default 7); the store also caps retained rows at 500.
 - Persisted content is minimized and redacted: no cookies, session IDs, page traces, URL query strings, or detected secret-like values. Secret detection is best-effort; do not enter passwords, OTPs, seed phrases, or API keys in task prompts.
 
+## Interactive MCP App (source preview)
+
+The tool browser_open_ui advertises _meta.ui.resourceUri =
+ui://nanou-browser/control.html (and the ChatGPT compatibility field
+openai/outputTemplate). The authenticated resources/read response supplies
+browser_ui.html with the MIME type text/html;profile=mcp-app. The self-contained
+HTML uses JSON-RPC ui/initialize and tools/call over the sandboxed host bridge.
+There are no external script/CDN dependencies and no service secrets in the iframe.
+
+It offers open/navigate/snapshot/screenshot, label/CSS-based fill and click,
+form-field metadata, dropdown/radio/checkbox controls, scrolling, and close.
+Each action passes through the existing authenticated server tools and their
+high-impact protections. **This is a manual screenshot-refresh panel, not
+a live video stream or interactive remote desktop**, and it is not proof
+of host rendering until the deployed /mcp connector is rediscovered and
+browser_open_ui displays inside the intended ChatGPT workspace.
+
+No passwords, API keys, OTPs, cookies or private page content are stored
+in the UI, and website text is rendered only through safe text nodes.
+A host may deny tool calls or lack Apps support; plain-text MCP tools continue
+to work even when the view cannot be mounted.
+
+## Next security-gated capabilities
+
+- Persistent authenticated browser profiles require a user-scoped,
+  encrypted-at-rest store (not plaintext Chromium storage_state files),
+  narrow HTTPS origins, expiration/revocation, audit logs and explicit
+  owner login/MFA consent. This version does **not** persist auth sessions
+  across restarts and does not auto-submit credentials.
+- Filesystem/code/build access must run through a **separate**
+  owner-authorized local workspace/Mada Commander companion with
+  strict root allowlists, read/write permissions, path traversal
+  protections, validation, patch/diff previews and command allowlists.
+  Never mount the user's home directory into the public browser cloud
+  process or give the browser agent unrestricted shell access.
+- APK compilation requires a separate isolated build runner; Android
+  source in this repository is not the requested cloud-browser deliverable.
+- Plugin tool visibility must be verified in the ChatGPT host, not
+  inferred from GitHub CI success. Deployment, merging, publication,
+  secret changes or account-level auth changes need explicit approval.
+
 ## Scoped saved browser credentials
 
 Nanou Browser can optionally fill a saved website login without exposing the username or password to the AI model. Configure each credential only in the hosting provider's protected environment/secret settings; never place actual values in Git, this README, a browser task, issue comments, screenshots or ChatGPT.

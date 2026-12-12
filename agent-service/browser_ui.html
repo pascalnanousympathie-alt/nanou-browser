@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="mg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nanou Browser MCP App</title>
+<style>
+:root{color-scheme:dark;--bg:#101114;--panel:#1c1e22;--border:#35383e;--text:#f7f7f8;--dim:#b7bac2;--accent:#ff913d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Arial,sans-serif}
+main{max-width:930px;margin:auto;padding:16px}.top{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.logo{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--accent);color:#181818;font-weight:900}
+h1{font-size:18px;margin:0}.sub{font-size:12px;color:var(--dim)}.status{margin-left:auto;color:var(--accent);font-size:12px}
+.field{display:grid;gap:5px;min-width:0}.field>span{font-size:12px;color:var(--dim)}input,select{width:100%;background:#121315;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px;font:inherit}
+button{border:0;background:var(--accent);color:#191919;border-radius:8px;padding:9px 13px;font-weight:700;cursor:pointer;white-space:nowrap}
+button.alt{background:#343840;color:#fff}button:disabled{opacity:.5;cursor:wait}
+.row{display:flex;gap:8px;align-items:end;flex-wrap:wrap}.row>.field{flex:1;min-width:150px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.panel{min-width:0;background:var(--panel);border:1px solid var(--border);padding:12px;border-radius:12px}.panel>h2{font-size:14px;margin:0 0 10px}
+.full{grid-column:1/-1}.preview{background:#fff;color:#111;min-height:180px;display:flex;align-items:center;justify-content:center;overflow:auto;border-radius:7px}
+#shot{display:none;max-width:100%;height:auto}.placeholder{color:#777;padding:25px;text-align:center}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow-y:auto;font:12px/1.45 ui-monospace,monospace;color:var(--dim)}
+small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+@media(max-width:650px){.grid{grid-template-columns:1fr}.full{grid-column:auto}main{padding:10px}.status{font-size:10px}}
+</style></head><body><main>
+<div class="top"><div class="logo">N</div><div><h1>Nanou Browser Agent</h1><div class="sub">MCP App · ChatGPT / compatible hosts</div></div><div id="status" class="status" role="status">Connecting...</div></div>
+<section class="panel">
+<div class="row">
+<label class="field"><span>URL public (HTTPS)</span><input id="url" type="url" value="https://example.com" autocomplete="off" spellcheck="false"></label>
+<button id="open">Open session</button><button id="go" class="alt">Navigate</button>
+</div><div class="row box"><label class="field"><span>Session ID</span><input id="sid" placeholder="Current browser session ID" autocomplete="off" spellcheck="false"></label><button id="snapshot" class="alt">Inspect</button><button id="screenshot" class="alt">Screenshot</button><button id="close" class="alt">Close</button></div>
+</section>
+<div class="grid">
+<section class="panel full"><h2>Écran navigateur</h2><div class="preview"><div id="placeholder" class="placeholder">Open a public URL, then press Screenshot. No hidden login data is shown here.</div><img id="shot" alt="Screenshot of the connected Nanou Chromium session"></div></section>
+<section class="panel"><h2>Actions navigateur</h2>
+<div class="row"><label class="field"><span>Visible label / css:selector</span><input id="target" placeholder="e.g. Customer name or css:input[name=...]" autocomplete="off"></label></div>
+<div class="row box"><label class="field"><span>Texte / option (no passwords, OTPs or API keys)</span><input id="value" placeholder="Value to type" autocomplete="off"></label></div>
+<div class="actions"><button id="fill">Fill</button><button id="click" class="alt">Click</button><button id="select" class="alt">Select</button><button id="check" class="alt">Check</button><button id="uncheck" class="alt">Uncheck</button></div>
+<div class="actions"><button id="scroll-up" class="alt">Scroll up</button><button id="scroll-down" class="alt">Scroll down</button><button id="controls" class="alt">Form fields</button></div>
+<small>Login consent, MFA and consequential submissions must be completed by the owner. The server blocks payment/deletion/irreversible submits.</small>
+</section>
+<section class="panel"><h2>Result / Form controls</h2><pre id="result" aria-live="polite">No action yet.</pre></section>
+</div><p class="sub">The host mediates all server tool calls. No API token, cookie, password or OTP is stored in this view. Sessions expire when the browser service restarts.</p>
+</main>
+<script>
+"use strict";
+(() => {
+  const $ = id => document.getElementById(id);
+  let seq = 1, ready = false, busy = false;
+  const pending = new Map(), appId = "nanou-browser-app";
+  const status = message => { $("status").textContent = message; };
+  const result = value => { $("result").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2); };
+  const sid = () => $("sid").value.trim();
+  function send(method, params, timeout = 60000) {
+    const id = seq++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error("MCP host did not respond.")); }, timeout);
+      pending.set(id, {resolve, reject, timer});
+      window.parent.postMessage({jsonrpc:"2.0", id, method, params}, "*");
+    });
+  }
+  window.addEventListener("message", event => {
+    if (event.source !== window.parent || !event.data || event.data.jsonrpc !== "2.0") return;
+    const msg = event.data;
+    if (Object.prototype.hasOwnProperty.call(msg, "id") && pending.has(msg.id)) {
+      const p = pending.get(msg.id); pending.delete(msg.id); clearTimeout(p.timer);
+      if (msg.error) p.reject(new Error(msg.error.message || "MCP error")); else p.resolve(msg.result);
+    } else if (msg.method === "ui/notifications/tool-input") {
+      const initial = msg.params?.arguments?.session_id;
+      if (typeof initial === "string" && initial) $("sid").value = initial;
+    } else if (msg.method === "ui/notifications/tool-result") {
+      const initial = msg.params?.structuredContent?.session_id;
+      if (typeof initial === "string" && initial) $("sid").value = initial;
+    } else if (msg.method === "ui/notifications/teardown") {
+      for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error("View closed")); }
+      pending.clear(); ready = false; status("Disconnected");
+    }
+  });
+  async function connect() {
+    try {
+      const resp = await send("ui/initialize", {protocolVersion:"2026-01-26", appInfo:{name:appId, version:"0.1.0"}, appCapabilities:{}}, 15000);
+      if (resp && resp.hostCapabilities && !resp.hostCapabilities.serverTools) {
+        status("Tools unavailable in host"); return;
+      }
+      window.parent.postMessage({jsonrpc:"2.0", method:"ui/notifications/initialized"}, "*");
+      ready = true; status("Connected");
+    } catch (err) { status("Host unavailable"); result(String(err)); }
+  }
+  async function callTool(name, args) {
+    if (!ready) throw new Error("MCP App host is not connected.");
+    const out = await send("tools/call", {name, arguments:args});
+    if (out?.isError) throw new Error(out.content?.find(x=>x.type==="text")?.text || "Tool returned error");
+    const data = out?.structuredContent || out?.content?.find(x => x.type === "text")?.text || out;
+    if (data?.error) throw new Error(data.error);
+    if (typeof data === "string") { try { return JSON.parse(data); } catch { return data; } }
+    return data;
+  }
+  async function action(fn) {
+    if (busy) return;
+    busy = true; document.querySelectorAll("button").forEach(b => b.disabled = true); status("Working...");
+    try { await fn(); status("Ready"); } catch(e) { status("Error"); result(e.message || String(e)); }
+    finally { busy = false; document.querySelectorAll("button").forEach(b => b.disabled = false); }
+  }
+  function needSid(){ if(!sid()) throw new Error("Open a session first."); return sid(); }
+  function needTarget(){ const t=$("target").value.trim(); if(!t) throw new Error("Enter a visible target or css selector."); return t; }
+  $("open").onclick = () => action(async () => { const r=await callTool("browser_session_create",{url:$("url").value.trim()}); if(!r.session_id) throw Error(r.error || "No session_id"); $("sid").value=r.session_id; result(r); });
+  $("go").onclick = () => action(async () => result(await callTool("browser_navigate",{session_id:needSid(),url:$("url").value.trim()})));
+  $("snapshot").onclick = () => action(async () => result(await callTool("browser_snapshot",{session_id:needSid()})));
+  $("controls").onclick = () => action(async () => result(await callTool("browser_form_controls",{session_id:needSid()})));
+  $("fill").onclick = () => action(async () => result(await callTool("browser_fill",{session_id:needSid(),target:needTarget(),value:$("value").value})));
+  $("click").onclick = () => action(async () => result(await callTool("browser_click",{session_id:needSid(),target:needTarget()})));
+  $("select").onclick = () => action(async () => result(await callTool("browser_select",{session_id:needSid(),target:needTarget(),option:$("value").value})));
+  $("check").onclick = () => action(async () => result(await callTool("browser_check",{session_id:needSid(),target:needTarget(),checked:true})));
+  $("uncheck").onclick = () => action(async () => result(await callTool("browser_check",{session_id:needSid(),target:needTarget(),checked:false})));
+  for (const dir of ["up","down"]) $( "scroll-"+dir ).onclick = () => action(async () => result(await callTool("browser_scroll",{session_id:needSid(),direction:dir,pixels:600})));
+  $("close").onclick = () => action(async () => { const r=await callTool("browser_session_close",{session_id:needSid()}); $("sid").value=""; $("shot").style.display="none"; $("placeholder").style.display="block"; result(r); });
+  $("screenshot").onclick = () => action(async () => {
+    // Image tool results travel as MCP content. Never render arbitrary HTML from a website.
+    const r = await send("tools/call",{name:"browser_screenshot",arguments:{session_id:needSid()}});
+    if (r?.isError) throw new Error("Screenshot tool failed");
+    const img=r?.content?.find(x => x.type === "image" && x.mimeType === "image/png");
+    if (!img || !img.data) throw new Error("The host did not forward the PNG screenshot.");
+    $("shot").src = "data:image/png;base64,"+img.data;
+    $("shot").style.display="block"; $("placeholder").style.display="none";
+    result({screenshot:"received", mimeType:"image/png"});
+  });
+  connect();
+})();
+</script></body></html>

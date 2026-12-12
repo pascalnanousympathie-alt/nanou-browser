@@ -8,6 +8,7 @@ WORKDIR /app
 COPY agent-service/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY agent-service/server.py /app/server.py
+COPY agent-service/browser_ui.html /app/browser_ui.html
 COPY agent-service/credential_vault.py /app/credential_vault.py
 COPY agent-service/credential_approval.py /app/credential_approval.py
 COPY agent-service/run_store.py /app/run_store.py
