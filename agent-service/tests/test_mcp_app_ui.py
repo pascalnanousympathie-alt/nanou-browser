@@ -4,51 +4,33 @@ The view is passive until the user clicks a control; existing browser and
 credential policies remain enforced by the server tools.
 """
 import asyncio
-import httpx
-from mcp.client.session import ClientSession
-from mcp.client.streamable_http import streamable_http_client
 import server
 
 
-def test_mcp_app_resource_and_tool_metadata(monkeypatch):
-    monkeypatch.setenv("NANOU_AGENT_API_KEY", "test-only-token")
-
+def test_mcp_app_resource_and_tool_metadata():
+    # FastMCP's HTTP session manager has a single-use lifecycle. Inspect the
+    # registered resources directly here; test_security exercises the complete
+    # authenticated HTTP handshake, tool discovery and resource read together.
     async def verify():
-        async with server.mcp_app.router.lifespan_context(server.mcp_app):
-            transport = httpx.ASGITransport(app=server.app)
-            async with httpx.AsyncClient(
-                transport=transport,
-                base_url="http://testserver",
-                headers={"Authorization": "Bearer test-only-token"},
-                timeout=httpx.Timeout(15.0, read=30.0),
-            ) as http_client:
-                async with streamable_http_client(
-                    "http://testserver/mcp",
-                    http_client=http_client,
-                    terminate_on_close=True,
-                ) as (reader, writer, _get_session):
-                    async with ClientSession(reader, writer) as client:
-                        await client.initialize()
-                        listed = await client.list_tools()
-                        tool = next(t for t in listed.tools if t.name == "browser_open_ui")
-                        meta = tool.model_dump(by_alias=True).get("_meta") or {}
-                        assert meta.get("ui", {}).get("resourceUri") == server.MCP_APP_URI
-                        assert meta.get("openai/outputTemplate") == server.MCP_APP_URI
+        tools = await server.mcp.list_tools()
+        tool = next(t for t in tools if t.name == "browser_open_ui")
+        meta = tool.model_dump(by_alias=True).get("_meta") or {}
+        assert meta.get("ui", {}).get("resourceUri") == server.MCP_APP_URI
+        assert meta.get("openai/outputTemplate") == server.MCP_APP_URI
 
-                        resources = await client.list_resources()
-                        assert any(str(r.uri) == server.MCP_APP_URI for r in resources.resources)
-                        data = await client.read_resource(server.MCP_APP_URI)
-                        assert len(data.contents) == 1
-                        content = data.contents[0].model_dump(by_alias=True)
-                        assert content.get("mimeType") == "text/html;profile=mcp-app"
-                        html = content.get("text", "")
-                        assert "ui/initialize" in html
-                        assert "ui/notifications/initialized" in html
-                        assert '"tools/call"' in html
-                        assert "browser_session_create" in html
-                        assert "browser_form_controls" in html
-                        assert "browser_screenshot" in html
-                        assert "window.parent.postMessage" in html
+        resources = await server.mcp.list_resources()
+        assert any(str(r.uri) == server.MCP_APP_URI for r in resources)
+        data = list(await server.mcp.read_resource(server.MCP_APP_URI))
+        assert len(data) == 1
+        assert data[0].mime_type == "text/html;profile=mcp-app"
+        html = data[0].content
+        assert "ui/initialize" in html
+        assert "ui/notifications/initialized" in html
+        assert '"tools/call"' in html
+        assert "browser_session_create" in html
+        assert "browser_form_controls" in html
+        assert "browser_screenshot" in html
+        assert "window.parent.postMessage" in html
 
     asyncio.run(verify())
 
