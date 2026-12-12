@@ -109,3 +109,11 @@ key rotation, scoped one-use permits, and the manual lease gate that
 blocks model operations and closes the context on release or expiry.
 These are internal components only. Actual login UI, streaming, input,
 live Playwright capture/restore and real browser tests remain launch gates.
+
+## Synthetic human console follow-up
+
+See HUMAN_CONSOLE.md for the opt-in HTTP console and profile capture/restore
+workflow, host and human-session separation, form consent and replay checks.
+Actual provider integration, isolated Chromium worker, live browser E2E,
+visual QA and public release remain outstanding. The public MCP inventory
+and existing preview remain unchanged.

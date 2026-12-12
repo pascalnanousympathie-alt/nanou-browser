@@ -85,3 +85,12 @@ Auth0 tenant are part of this delivery.
   project pattern scan found no match; this is not a full security audit.
 - Only synthetic profile state and synthetic browser adapters were used.
   No real Chromium E2E, provider setup or deployment was performed.
+
+## Synthetic human console integration
+
+See HUMAN_CONSOLE.md. An explicitly composed, separate HTTPS-origin HTTP
+console now links the internal lease, scoped consent, encrypted profile
+store and opt-in single-origin Playwright demo adapter. It supports the
+synthetic takeover/frame/input/save/close/restore/revoke workflow. No real
+human provider, login, hosted route, live browser validation or default
+entrypoint integration is enabled.

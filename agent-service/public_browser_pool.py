@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from playwright.async_api import async_playwright
 from server import BrowserPool, BrowserSession, _assert_public_url, _host_is_public
+from profile_vault import _serialize_state
 
 
 def _origin(url: str) -> str:
@@ -23,13 +24,16 @@ def _origin(url: str) -> str:
 
 
 class PublicBrowserPool(BrowserPool):
-    def __init__(self, approved_origins: frozenset[str]):
+    def __init__(self, approved_origins: frozenset[str], *, human_demo_origin: str | None = None):
         super().__init__()
         if not approved_origins or len(approved_origins) > 8:
             raise ValueError("Configure a small explicit test-origin allowlist.")
         if any(_origin(x) != x for x in approved_origins):
             raise ValueError("Use exact canonical HTTPS origins.")
         self.approved_origins = approved_origins
+        if human_demo_origin is not None and approved_origins != frozenset({human_demo_origin}):
+            raise ValueError("Human demo requires a single dedicated synthetic test origin.")
+        self.human_demo_origin = human_demo_origin
 
     async def _approved_url(self, url):
         if _origin(url) not in self.approved_origins:
@@ -50,6 +54,15 @@ class PublicBrowserPool(BrowserPool):
             await route.abort("blockedbyclient")
 
     async def create(self, url):
+        return await self._create(url)
+
+    async def restore_demo(self, origin, state):
+        if self.human_demo_origin is None or origin != self.human_demo_origin:
+            raise ValueError("Synthetic manual profile mode is disabled.")
+        _serialize_state(state, origin)
+        return await self._create(origin + "/", storage_state=state)
+
+    async def _create(self, url, *, storage_state=None):
         # Do not attach to a shared desktop/CDP endpoint or launch --no-sandbox.
         if os.name != "posix" or os.geteuid() == 0 or os.environ.get("NANOU_BROWSER_CDP_URL"):
             raise RuntimeError("A dedicated non-root, sandbox-enabled Chromium worker is required.")
@@ -63,6 +76,7 @@ class PublicBrowserPool(BrowserPool):
         context = await self._browser.new_context(
             viewport={"width": 1280, "height": 800},
             accept_downloads=False, service_workers="block",
+            **({"storage_state": storage_state} if storage_state is not None else {}),
         )
         await context.route("**/*", self._guard_route)
 
@@ -87,6 +101,42 @@ class PublicBrowserPool(BrowserPool):
     async def navigate(self, session_id, url):
         normalized = await self._approved_url(url)
         return await super().navigate(session_id, normalized)
+
+    def _require_demo_page(self, session):
+        if self.human_demo_origin is None or _origin(session.page.url) != self.human_demo_origin:
+            raise ValueError("Synthetic manual profile mode is unavailable.")
+
+    async def demo_frame(self, session_id):
+        session = self.get(session_id)
+        async with session.lock:
+            self._require_demo_page(session)
+            return await session.page.screenshot(type="png", full_page=False, timeout=8000)
+
+    async def demo_input(self, session_id, action, value):
+        # Internal human-side only. Runtime validates action/value and lease.
+        session = self.get(session_id)
+        async with session.lock:
+            self._require_demo_page(session)
+            if action == "click":
+                await session.page.mouse.click(*value)
+            elif action == "text":
+                await session.page.keyboard.insert_text(value)
+            elif action == "key":
+                await session.page.keyboard.press(value)
+            else:
+                raise ValueError("Unknown demo input.")
+            self._require_demo_page(session)
+
+    async def capture_demo(self, session_id, origin):
+        session = self.get(session_id)
+        async with session.lock:
+            self._require_demo_page(session)
+            if origin != self.human_demo_origin:
+                raise ValueError("Demo origin mismatch.")
+            state = await session.context.storage_state(indexed_db=False)
+            self._require_demo_page(session)
+            _serialize_state(state, origin)
+            return state
 
     async def close_all(self):
         # Unlike the owner preview's best-effort cleanup, propagate uncertain

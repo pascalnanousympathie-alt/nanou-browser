@@ -208,6 +208,125 @@ class PublicSandboxRuntime:
                 closed, ledger_ok = await self._destroy(ctx.account, slot)
             return {"closed": closed, "ownership_cleanup_pending": not ledger_ok}
 
+    @staticmethod
+    def _require_human(ctx):
+        if PRINCIPAL.get() is not None or not isinstance(ctx, TenantContext):
+            raise AccessDenied("Separate human approval required.")
+
+    async def _human_slot(self, ctx, session_id, lease_id):
+        # Must be called with the same global runtime lock as model dispatch.
+        self._require_human(ctx)
+        await self._expire()
+        slot = self._slots.get(ctx.account)
+        if (slot is None or slot.quarantined or slot.session_id != _resource(session_id)
+                or slot.manual is None or slot.manual.lease_id != _resource(lease_id)
+                or slot.manual.expired()):
+            raise AccessDenied("Manual session unavailable.")
+        await asyncio.to_thread(self.gate.require, ctx, "session", session_id)
+        if slot.manual.expired():
+            raise AccessDenied("Manual session expired.")
+        return slot
+
+    async def human_status(self, ctx):
+        self._require_human(ctx)
+        if self._stopping or self._lock.locked():
+            raise AccessDenied("Sandbox busy.")
+        async with self._lock:
+            await self._expire()
+            slot = self._slots.get(ctx.account)
+            if slot is None:
+                return {}
+            return {"session_id": slot.session_id, "quarantined": slot.quarantined,
+                    "lease_id": slot.manual.lease_id if slot.manual else None}
+
+    async def human_frame(self, ctx, session_id, lease_id):
+        self._require_human(ctx)
+        if self._stopping or self._lock.locked():
+            raise AccessDenied("Sandbox busy.")
+        async with self._lock:
+            slot = await self._human_slot(ctx, session_id, lease_id)
+            frame = await asyncio.wait_for(slot.pool.demo_frame(session_id), timeout=10)
+            if (slot.manual.expired() or not isinstance(frame, bytes)
+                    or not frame.startswith(bytes.fromhex("89504e470d0a1a0a"))
+                    or len(frame) > MAX_SCREENSHOT_BYTES):
+                raise AccessDenied("Frame unavailable.")
+            return frame
+
+    async def human_input(self, ctx, session_id, lease_id, action, value):
+        self._require_human(ctx)
+        if action == "click":
+            valid = (isinstance(value, tuple) and len(value) == 2
+                     and all(type(x) is int for x in value)
+                     and 0 <= value[0] < 1280 and 0 <= value[1] < 800)
+        elif action == "text":
+            valid = (isinstance(value, str) and 1 <= len(value) <= 256
+                     and all(c.isprintable() for c in value))
+        elif action == "key":
+            valid = value in ("Tab", "Shift+Tab", "Enter", "Escape", "Backspace", "ArrowDown", "ArrowUp")
+        else:
+            valid = False
+        if not valid:
+            raise ValueError("Invalid bounded demo input.")
+        if self._stopping or self._lock.locked():
+            raise AccessDenied("Sandbox busy.")
+        async with self._lock:
+            slot = await self._human_slot(ctx, session_id, lease_id)
+            # Human demo actions are bounded by the lease and serialized.
+            # No model-visible input value or returned page content.
+            await asyncio.wait_for(slot.pool.demo_input(session_id, action, value), timeout=8)
+            if slot.manual.expired():
+                raise AccessDenied("Manual session expired.")
+
+    def _check_profile_store(self, store):
+        from public_profile_store import SandboxProfileStore
+        if not isinstance(store, SandboxProfileStore) or store.ledger is not self.gate.ledger:
+            raise ValueError("Dedicated runtime profile store required.")
+
+    async def human_save(self, ctx, session_id, lease_id, origin, store):
+        self._require_human(ctx)
+        self._check_profile_store(store)
+        if self._stopping or self._lock.locked():
+            raise AccessDenied("Sandbox busy.")
+        async with self._lock:
+            slot = await self._human_slot(ctx, session_id, lease_id)
+            # This internal entry is called only after the separately
+            # authenticated human confirms exact origin and purpose in the UI.
+            permit = store.consent.issue_after_human_confirmation(ctx, "save", origin, session_id)
+            state = await asyncio.wait_for(slot.pool.capture_demo(session_id, origin), timeout=8)
+            if slot.manual.expired():
+                raise AccessDenied("Manual session expired.")
+            return await asyncio.to_thread(store.save_approved, ctx, origin, state,
+                                           session_id=session_id, permit_id=permit)
+
+    async def human_restore(self, ctx, profile_id, origin, store):
+        self._require_human(ctx)
+        self._check_profile_store(store)
+        profile_id = _resource(profile_id)
+        if self._stopping or self._lock.locked():
+            raise AccessDenied("Sandbox busy.")
+        async with self._lock:
+            await self._expire()
+            if ctx.account in self._slots or len(self._slots) >= self.max_accounts:
+                raise AccessDenied("Close your existing session or retry when capacity is available.")
+            permit = store.consent.issue_after_human_confirmation(ctx, "restore", origin, profile_id)
+            state = await asyncio.to_thread(store.load_approved, ctx, profile_id, origin, permit_id=permit)
+            await asyncio.to_thread(self.gate.authorize, ctx, "browser_session_create",
+                                    {"url": origin + "/"}, datetime.now(timezone.utc))
+            slot = _Slot(self.pool_factory(), last_used=time.monotonic())
+            self._slots[ctx.account] = slot
+            try:
+                session = await asyncio.wait_for(slot.pool.restore_demo(origin, state), timeout=40)
+                slot.session_id = _resource(session.session_id)
+                await asyncio.to_thread(self.gate.bind_created, ctx, "session", slot.session_id)
+                slot.manual = ManualLease.create(ctx.account, slot.session_id, 180)
+                slot.last_used = time.monotonic()
+                return {"session_id": slot.session_id, "lease_id": slot.manual.lease_id}
+            except BaseException:
+                slot.quarantined = True
+                with CancelScope(shield=True):
+                    await self._destroy(ctx.account, slot)
+                raise
+
     async def maintain(self):
         while not self._stopping:
             await asyncio.sleep(30)
