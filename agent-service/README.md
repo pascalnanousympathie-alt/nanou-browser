@@ -7,6 +7,7 @@ This is the primary Nanou Browser web service. It provides a browser-based contr
 - Creates isolated Playwright Chromium sessions and returns session IDs.
 - Searches web/news/research-oriented results with day/week/month/year filters and source links; fetches up to ten public pages concurrently through Chromium and returns each title, visible text, and extracted links.
 - Exposes navigation, snapshot, click, form fill, keyboard, wait, back, screenshot, and session-close tools over MCP.
+- Adds browser_form_controls (metadata only, never field values), browser_select (dropdown by label), browser_check (checkbox/radio), and browser_scroll (bounded pixels). These are implemented in source; the connected ChatGPT plugin only receives new tools after the updated MCP service is deployed and re-discovered.
 - Offers an optional asynchronous autonomous runner using an OpenAI-compatible model endpoint. A connected ChatGPT LLM can also orchestrate the direct MCP tools without configuring a second model key.
 - Uses bearer authentication for all browser-control endpoints, blocks non-HTTP(S) and private/local destinations, limits sessions/runs, and stops before high-impact operations such as payments, purchases, account deletion or irreversible submission.
 

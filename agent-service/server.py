@@ -504,6 +504,75 @@ class BrowserPool:
             await session.page.wait_for_timeout(150)
             return await self._status_unlocked(session_id, session)
 
+    async def select(self, session_id: str, target: str, option: str) -> dict[str, Any]:
+        if not isinstance(option, str) or not option or len(option) > 300:
+            raise ValueError("Option must contain 1 to 300 characters.")
+        session = self.get(session_id)
+        async with session.lock:
+            locator = await self._locator(session.page, target, "fill")
+            if await locator.evaluate("el => el.tagName.toLowerCase()") != "select":
+                raise ValueError("Target is not a select control.")
+            await locator.select_option(label=option, timeout=8000)
+            return {"session_id": session_id, "selected": True, "target": target}
+
+    async def check(self, session_id: str, target: str, checked: bool = True) -> dict[str, Any]:
+        if not isinstance(checked, bool):
+            raise ValueError("checked must be a boolean.")
+        session = self.get(session_id)
+        async with session.lock:
+            locator = await self._locator(session.page, target, "fill")
+            details = await locator.evaluate("""el => ({
+                tag: el.tagName.toLowerCase(),
+                type: (el.getAttribute('type') || '').toLowerCase(),
+                label: [el.getAttribute('aria-label'), el.labels && Array.from(el.labels).map(x => x.innerText).join(' '),
+                    el.getAttribute('name')].filter(Boolean).join(' ')
+            })""")
+            if details["tag"] != "input" or details["type"] not in ("checkbox", "radio"):
+                raise ValueError("Target is not a checkbox or radio control.")
+            if _high_impact_target(details["label"]):
+                return {"blocked": True, "reason": "Consequential control requires direct owner action."}
+            if checked:
+                await locator.check(timeout=8000)
+            else:
+                if details["type"] == "radio":
+                    raise ValueError("A radio button cannot be unchecked directly; select another option.")
+                await locator.uncheck(timeout=8000)
+            return {"session_id": session_id, "checked": checked, "target": target}
+
+    async def scroll(self, session_id: str, direction: str = "down", pixels: int = 600) -> dict[str, Any]:
+        if direction not in ("up", "down"):
+            raise ValueError("Direction must be 'up' or 'down'.")
+        if not isinstance(pixels, int) or isinstance(pixels, bool) or not 1 <= pixels <= 2000:
+            raise ValueError("pixels must be an integer between 1 and 2000.")
+        session = self.get(session_id)
+        async with session.lock:
+            await session.page.mouse.wheel(0, pixels if direction == "down" else -pixels)
+            await session.page.wait_for_timeout(100)
+            return await self._status_unlocked(session_id, session)
+
+    async def form_controls(self, session_id: str) -> dict[str, Any]:
+        session = self.get(session_id)
+        async with session.lock:
+            controls = await session.page.locator("input,select,textarea").evaluate_all(
+                """els => els.filter(e => {
+                    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+                    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+                }).slice(0, 80).map(e => ({
+                    tag: e.tagName.toLowerCase(),
+                    type: (e.getAttribute('type') || '').toLowerCase(),
+                    name: (e.getAttribute('name') || '').slice(0, 120),
+                    label: (e.getAttribute('aria-label') ||
+                        (e.labels && Array.from(e.labels).map(l => l.innerText).join(' ')) ||
+                        e.getAttribute('placeholder') || '').trim().slice(0, 180),
+                    required: !!e.required,
+                    disabled: !!e.disabled,
+                    options: e.tagName.toLowerCase() === 'select'
+                        ? Array.from(e.options).slice(0, 40).map(o => o.label.slice(0, 120)) : []
+                }))"""
+            )
+            # Deliberately never return field values, passwords, or autofilled data.
+            return {"session_id": session_id, "url": session.page.url, "controls": controls}
+
     async def back(self, session_id: str) -> dict[str, Any]:
         session = self.get(session_id)
         async with session.lock:
@@ -1414,6 +1483,42 @@ async def browser_back(session_id: str) -> dict[str, Any]:
     """Navigate back one step in the current browser session history."""
     try:
         return await pool.back(session_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_form_controls(session_id: str) -> dict[str, Any]:
+    """List visible form controls and select-option labels without exposing entered values or secrets."""
+    try:
+        return await pool.form_controls(session_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_select(session_id: str, target: str, option: str) -> dict[str, Any]:
+    """Select a visible dropdown option by label. Use browser_form_controls to inspect valid labels."""
+    try:
+        return await pool.select(session_id, target, option)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_check(session_id: str, target: str, checked: bool = True) -> dict[str, Any]:
+    """Check or uncheck a visible checkbox (or select a radio input) without submitting any form."""
+    try:
+        return await pool.check(session_id, target, checked)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_scroll(session_id: str, direction: str = "down", pixels: int = 600) -> dict[str, Any]:
+    """Scroll the browser viewport by at most 2000 pixels up or down."""
+    try:
+        return await pool.scroll(session_id, direction, pixels)
     except Exception as exc:
         return {"error": str(exc)[:800]}
 
