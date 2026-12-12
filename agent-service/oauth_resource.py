@@ -140,16 +140,16 @@ class OAuthVerifier:
                     return None
             return self._keys.get(kid)
 
-    async def verify(self, token: str) -> bool:
+    async def _verified_claims(self, token: str) -> dict | None:
         if not isinstance(token, str) or not 1 <= len(token) <= 16384 or token.count(".") != 2:
-            return False
+            return None
         try:
             header = jwt.get_unverified_header(token)
             alg, kid = header.get("alg"), header.get("kid")
             if alg not in ALGORITHMS or not isinstance(kid, str) or not 1 <= len(kid) <= 128:
-                return False
+                return None
             if any(x in header for x in ("jku", "jwk", "x5u", "crit")):
-                return False
+                return None
             key = await self._key_for(kid)
             if (
                 not key or key.get("use", "sig") != "sig"
@@ -157,7 +157,7 @@ class OAuthVerifier:
                 or key.get("kty") != ("RSA" if alg == "RS256" else "EC")
                 or ("key_ops" in key and "verify" not in key["key_ops"])
             ):
-                return False
+                return None
             signing_key = jwt.PyJWK.from_dict(key, algorithm=alg).key
             claims = jwt.decode(
                 token, signing_key, algorithms=[alg], issuer=self.settings.issuer,
@@ -165,25 +165,32 @@ class OAuthVerifier:
                 options={"require": ["iss", "sub", "aud", "iat", "exp", "scope"]},
                 leeway=5,
             )
-            if claims["sub"] != self.settings.owner_sub:
-                return False
+            subject = claims["sub"]
+            if (not isinstance(subject, str) or not 1 <= len(subject) <= 1024
+                    or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in subject)):
+                return None
             # Do not authorize multi-resource tokens or ambiguous client identity.
             if claims["aud"] not in (self.settings.resource, [self.settings.resource]):
-                return False
+                return None
             client_claims = [claims[k] for k in ("client_id", "azp") if k in claims]
             if not client_claims or any(c != self.settings.client_id for c in client_claims):
-                return False
+                return None
             scope = claims["scope"]
             if not isinstance(scope, str) or self.settings.scope not in scope.split():
-                return False
+                return None
             if (
                 type(claims["iat"]) is not int or type(claims["exp"]) is not int
                 or not 0 < claims["exp"] - claims["iat"] <= 3600
             ):
-                return False
-            return True
+                return None
+            return claims
         except (jwt.PyJWTError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
-            return False
+            return None
+
+    async def verify(self, token: str) -> bool:
+        """Owner-only authorization. Never use a generic valid JWT as owner access."""
+        claims = await self._verified_claims(token)
+        return claims is not None and claims["sub"] == self.settings.owner_sub
 
 
 @lru_cache(maxsize=4)

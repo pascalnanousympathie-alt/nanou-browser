@@ -116,3 +116,10 @@ See WORK_PARITY_ROADMAP.md for the 32-tool development inventory, remaining
 an independently testable backend; it is not yet wired to hosted MCP,
 public OAuth or real merchant payment operations. Owner preview remains
 single-owner. Do not deploy this branch before the required isolation review.
+
+## Separate multi-user MCP sandbox
+
+See PUBLIC_RUNTIME.md for the opt-in, eight-tool stateless sandbox application
+factory and its explicit OAuth, ownership and quota boundaries. This does not
+publish a plugin, provision an OAuth provider, enable checkout or expose any
+new hosted endpoint. No live customer credentials or data have been used.

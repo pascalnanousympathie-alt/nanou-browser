@@ -91,3 +91,13 @@ Final regression for this delivery: Debian Python 3.13.5, 208 passed,
 Database integration plus SQLite commercial tests: 34 passed. Source
 syntax, MCP inventory (32), targeted staged-diff checks and clean working
 tree verified. No real Chromium E2E, Docker image build or deployment.
+
+## Public sandbox runtime follow-up
+
+See PUBLIC_RUNTIME.md. The separate stateless MCP factory integrates verified
+multi-user JWT identity, per-account browser pools, durable ownership and
+metering for eight existing tools. It is not mounted in the owner app and is
+not a deployment. The public sandbox subset deliberately excludes write,
+credential, agent, profile and filesystem tools. The owner preview and its
+32-tool development inventory are unchanged. Actual provider setup, approved
+isolated Chromium runtime and real browser E2E remain outstanding.

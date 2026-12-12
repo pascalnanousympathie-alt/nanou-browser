@@ -1,0 +1,151 @@
+"""Opt-in stateless public sandbox MCP application factory.
+
+Never mount this in the existing owner app. No default app or auto-deploy.
+The caller supplies the separate trusted issuer and dedicated sandbox ledger.
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from urllib.parse import urlsplit
+
+from mcp.server.fastmcp import FastMCP, Image
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.responses import JSONResponse
+
+from public_oauth import PublicOAuthVerifier
+from public_runtime import PRINCIPAL, PublicSandboxRuntime
+from tenant_policy import SandboxTenantGate
+
+
+class PublicMcpGuard:
+    def __init__(self, inner, verifier: PublicOAuthVerifier):
+        self.inner = inner
+        self.verifier = verifier
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "lifespan":
+            await self.inner(scope, receive, send)
+            return
+        if scope["type"] != "http":
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+            return
+        path = scope.get("path")
+        method = scope.get("method")
+        headers = scope.get("headers", [])
+        config = self.verifier.settings
+        auth = [v for k, v in headers if k.lower() == b"authorization"]
+        if method in {"GET", "HEAD"} and path in {
+            "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"
+        }:
+            response = JSONResponse(config.metadata(), headers={"Cache-Control": "no-store"})
+        elif path != "/mcp":
+            response = JSONResponse({"error": "Not found."}, status_code=404)
+        elif method != "POST":
+            response = JSONResponse({"error": "Stateless MCP requires POST."}, status_code=405,
+                                    headers={"Allow": "POST"})
+        elif any(k.lower() == b"mcp-session-id" for k, _ in headers):
+            response = JSONResponse({"error": "Stateful MCP session identifiers are not accepted."},
+                                    status_code=400)
+        else:
+            token = auth[0].decode("latin-1") if len(auth) == 1 else ""
+            try:
+                principal = await self.verifier.authenticate(token[7:]) if token.startswith("Bearer ") else None
+            except Exception:
+                principal = None
+            if principal is not None:
+                reset = PRINCIPAL.set(principal)
+                try:
+                    await self.inner(scope, receive, send)
+                finally:
+                    PRINCIPAL.reset(reset)
+                return
+            response = JSONResponse({"error": "Unauthorized."}, status_code=401,
+                                    headers={"WWW-Authenticate": config.challenge(),
+                                             "Cache-Control": "no-store"})
+        await response(scope, receive, send)
+
+
+def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate,
+                          pool_factory, *, owner_settings=None, max_accounts=2,
+                          idle_seconds=900):
+    if not isinstance(verifier, PublicOAuthVerifier) or not isinstance(gate, SandboxTenantGate):
+        raise TypeError("Dedicated public sandbox verifier and ledger are required.")
+    verifier.settings.require_separate_from_owner(owner_settings)
+    runtime = PublicSandboxRuntime(gate, pool_factory, max_accounts=max_accounts,
+                                   idle_seconds=idle_seconds)
+
+    p = urlsplit(verifier.settings.resource)
+    mcp = FastMCP(
+        "Nanou Browser Public Sandbox",
+        stateless_http=True, json_response=True, max_request_body_size=65536,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[p.netloc, p.hostname, p.hostname + ":443"],
+            allowed_origins=[f"{p.scheme}://{p.netloc}"],
+        ),
+        instructions="Restricted sandbox browser. Do not enter credentials, payments or private data.",
+    )
+
+    @mcp.tool()
+    async def browser_session_create(url: str) -> dict:
+        """Create your own restricted public test browser session."""
+        return await runtime.invoke("browser_session_create", {"url": url})
+
+    @mcp.tool()
+    async def browser_session_status(session_id: str) -> dict:
+        """Inspect your own browser session status."""
+        return await runtime.invoke("browser_session_status", {"session_id": session_id})
+
+    @mcp.tool()
+    async def browser_navigate(session_id: str, url: str) -> dict:
+        """Navigate your session to an approved public test origin."""
+        return await runtime.invoke("browser_navigate", {"session_id": session_id, "url": url})
+
+    @mcp.tool()
+    async def browser_snapshot(session_id: str) -> dict:
+        """Inspect visible test page text and controls."""
+        return await runtime.invoke("browser_snapshot", {"session_id": session_id})
+
+    @mcp.tool()
+    async def browser_form_controls(session_id: str) -> dict:
+        """Read form control metadata, not values."""
+        return await runtime.invoke("browser_form_controls", {"session_id": session_id})
+
+    @mcp.tool()
+    async def browser_scroll(session_id: str, direction: str = "down", pixels: int = 600) -> dict:
+        """Scroll within your session using bounded viewport movement."""
+        return await runtime.invoke("browser_scroll", {"session_id": session_id,
+                                                        "direction": direction, "pixels": pixels})
+
+    @mcp.tool()
+    async def browser_screenshot(session_id: str):
+        """Capture a bounded PNG from your own public test session."""
+        result = await runtime.invoke("browser_screenshot", {"session_id": session_id})
+        return Image(data=result, format="png") if isinstance(result, bytes) else result
+
+    @mcp.tool()
+    async def browser_session_close(session_id: str) -> dict:
+        """Close your own sandbox browser, even after quota exhaustion."""
+        return await runtime.invoke("browser_session_close", {"session_id": session_id})
+
+    inner = mcp.streamable_http_app()
+    sdk_lifespan = inner.router.lifespan_context
+
+    @asynccontextmanager
+    async def application_lifespan(app):
+        # FastMCP's low-level lifespan is per stateless request. Keep real
+        # browser pools and maintenance at the ASGI application lifetime.
+        async with sdk_lifespan(app):
+            maintenance = asyncio.create_task(runtime.maintain())
+            try:
+                yield
+            finally:
+                maintenance.cancel()
+                with suppress(asyncio.CancelledError):
+                    await maintenance
+                await runtime.shutdown()
+
+    inner.router.lifespan_context = application_lifespan
+    return PublicMcpGuard(inner, verifier), mcp, runtime
