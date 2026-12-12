@@ -1,0 +1,23 @@
+# Isolated free preview of the MCP Apps UI. Never adopt the production service.
+services:
+  - type: web
+    name: nanou-browser-mcp-ui-preview
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: feat/mcp-app-interactive-ui
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: off
+    envVars:
+      - key: NANOU_AGENT_API_KEY
+        generateValue: true
+      - key: NANOU_RUN_RETENTION_DAYS
+        value: "1"
+      - key: NANOU_MAX_CONCURRENT_RUNS
+        value: "1"
+      - key: NANOU_MAX_QUEUED_RUNS
+        value: "1"
+      - key: NANOU_MAX_SESSIONS
+        value: "1"
