@@ -25,6 +25,7 @@ from playwright.async_api import Browser, BrowserContext, Page, async_playwright
 from credential_vault import list_browser_credentials, load_browser_credential, normalize_https_origin
 from credential_approval import CredentialApprovalRegistry
 from run_store import PostgresRunStore, retention_days
+from oauth_resource import configured_oauth
 
 
 SERVICE_NAME = "Nanou Browser Agent"
@@ -1660,6 +1661,7 @@ async def healthz(_: Request) -> Response:
             "status": "ok",
             "mcp_path": "/mcp",
             "api_key_configured": bool(_api_key()),
+            "oauth_configured": configured_oauth() is not None,
             "autonomous_model_configured": bool(_model_key()),
             "active_runs": sum(1 for run in runs.records.values() if run.status in ("queued", "running")),
             "run_storage": runs.storage_mode,
@@ -1784,6 +1786,18 @@ class BearerGuard:
         if path in ("/", "/healthz") and method in {"GET", "HEAD"}:
             await self.inner(scope, receive, send)
             return
+        # Publish metadata only for a fully configured trusted issuer. Public
+        # metadata contains no tokens, owner identifiers or client credentials.
+        oauth = configured_oauth()
+        is_mcp = path == "/mcp"
+        if (
+            oauth is not None
+            and path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp")
+            and method in {"GET", "HEAD"}
+        ):
+            response = JSONResponse(oauth.settings.metadata(), headers={"Cache-Control": "no-store"})
+            await response(scope, receive, send)
+            return
         expected = _api_key()
         if not expected:
             response = JSONResponse(
@@ -1795,15 +1809,24 @@ class BearerGuard:
         headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in scope.get("headers", [])}
         provided = headers.get("authorization", "")
         wanted = "Bearer " + expected
-        if not hmac.compare_digest(provided, wanted):
-            response = JSONResponse(
-                {"error": "Unauthorized. Supply the service token in the Authorization: Bearer header."},
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-            await response(scope, receive, send)
+        # Static owner token retains the existing admin access. A narrowly
+        # scoped OAuth token is valid ONLY for MCP, never REST owner approvals.
+        if hmac.compare_digest(provided, wanted):
+            await self.inner(scope, receive, send)
             return
-        await self.inner(scope, receive, send)
+        if (
+            is_mcp and oauth is not None and provided.startswith("Bearer ")
+            and await oauth.verify(provided[7:])
+        ):
+            await self.inner(scope, receive, send)
+            return
+        response = JSONResponse(
+            {"error": "Unauthorized. Supply an authorized Bearer token."},
+            status_code=401,
+            headers={"WWW-Authenticate": oauth.settings.challenge() if is_mcp and oauth is not None else "Bearer",
+                     "Cache-Control": "no-store"},
+        )
+        await response(scope, receive, send)
 
 
 mcp_app = mcp.streamable_http_app()

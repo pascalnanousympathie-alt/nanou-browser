@@ -79,10 +79,15 @@ class Workspace:
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         # Walk from the filesystem root using dir-fds and no-follow at
         # every segment, not just the final filename.
-        fd = os.open("/", flags)
+        # Android allows traversal but not listing of system ancestors.
+        # Keep a readable descriptor only for the final directory (list/fsync).
+        traverse = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+        segments = (*self.root.parts[1:], *parts)
+        fd = os.open("/", traverse)
         try:
-            for part in (*self.root.parts[1:], *parts):
-                next_fd = os.open(part, flags, dir_fd=fd)
+            for index, part in enumerate(segments):
+                mode = flags if index == len(segments) - 1 else traverse
+                next_fd = os.open(part, mode, dir_fd=fd)
                 os.close(fd)
                 fd = next_fd
             yield fd
@@ -271,6 +276,8 @@ class Workspace:
         _check_text(data)
         if digest(data) != approved_sha256:
             raise ValueError("Content changed after owner review.")
+        if not hasattr(os, "link"):
+            raise RuntimeError("Atomic new-file creation requires POSIX link support. Use Debian.")
         import secrets
         with self._directory(parts[:-1]) as parent:
             temporary = ".nanou-new-" + secrets.token_hex(16)
