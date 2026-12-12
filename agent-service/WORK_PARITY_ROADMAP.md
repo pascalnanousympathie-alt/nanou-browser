@@ -117,3 +117,14 @@ workflow, host and human-session separation, form consent and replay checks.
 Actual provider integration, isolated Chromium worker, live browser E2E,
 visual QA and public release remain outstanding. The public MCP inventory
 and existing preview remain unchanged.
+
+## Virtual workspace and human file transfers
+
+See PUBLIC_WORKSPACE.md. Eight additional optional public-sandbox MCP
+tools implement logical file list/info/read/create/write/copy/move/search.
+The human console supports bounded upload/download, independent temporary
+grants, and explicit revision-checked removal. Default public factory
+still exposes eight browser tools; the optional composed sandbox exposes
+16. No host paths, shared desktop, live deployment or actual browser
+file-picker transfers are added. The original owner source inventory
+remains 32 and the installed preview remains 25.

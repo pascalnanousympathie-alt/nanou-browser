@@ -133,18 +133,22 @@ class SandboxLedger:
         with self._transaction() as db:
             return self._state(db, owner, stamp, month)
 
+    def _consume_in_transaction(self, db, owner, stamp, month):
+        """Internal only: reserve credit in an already-held ledger transaction."""
+        self._ensure_account(db, owner)
+        state = self._state(db, owner, stamp, month)
+        if state["plan"] == "free" and state["remaining"] == 0:
+            return {**state, "allowed": False}
+        db.execute("""INSERT INTO monthly_usage(account_id,month,used) VALUES (?,?,1)
+                   ON CONFLICT(account_id,month) DO UPDATE SET used=monthly_usage.used+1""", (owner, month))
+        return {**self._state(db, owner, stamp, month), "allowed": True}
+
     def consume(self, owner: str, now: datetime) -> dict:
         """Reserve one attempted billable action atomically, before execution."""
         owner = _account(owner)
         stamp, month = _time(now)
         with self._transaction() as db:
-            self._ensure_account(db, owner)
-            state = self._state(db, owner, stamp, month)
-            if state["plan"] == "free" and state["remaining"] == 0:
-                return {**state, "allowed": False}
-            db.execute("""INSERT INTO monthly_usage(account_id,month,used) VALUES (?,?,1)
-                       ON CONFLICT(account_id,month) DO UPDATE SET used=monthly_usage.used+1""", (owner, month))
-            return {**self._state(db, owner, stamp, month), "allowed": True}
+            return self._consume_in_transaction(db, owner, stamp, month)
 
     def create_intent(self, owner: str, request_key: str, provider: str, now: datetime) -> dict:
         """Create a local quote; never creates a merchant payment or returns a pay URL."""

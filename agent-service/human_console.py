@@ -158,13 +158,17 @@ def _button_form(csrf, action, label, fields=None, extra="", confirm=False):
     return '<form method="post" action="/human/action">' + inputs + extra + '<button>' + escape(label) + '</button></form>'
 
 
-def create_human_console(runtime, store, sessions, *, console_origin, demo_origin):
+def create_human_console(runtime, store, sessions, *, console_origin, demo_origin, workspace=None):
     if (not isinstance(runtime, PublicSandboxRuntime) or not isinstance(store, SandboxProfileStore)
             or not isinstance(sessions, HumanSessions) or store.ledger is not runtime.gate.ledger
             or _origin(console_origin) != console_origin or _origin(demo_origin) != demo_origin
             or console_origin == demo_origin or store.test_origins != frozenset({demo_origin})):
         raise ValueError("Dedicated human-console and synthetic-site origins required.")
     host = urlsplit(console_origin).netloc
+    if workspace is not None:
+        from public_workspace import SandboxWorkspace
+        if not isinstance(workspace, SandboxWorkspace) or workspace.ledger is not runtime.gate.ledger:
+            raise ValueError("Dedicated sandbox workspace required.")
 
     async def render(session, *, notice="", frame=None, status_code=200):
         current = await runtime.human_status(session.ctx)
@@ -175,6 +179,8 @@ def create_human_console(runtime, store, sessions, *, console_origin, demo_origi
                  '<h1>Nanou Browser | Human sandbox</h1><p>Independent human control. Synthetic site only. Never enter passwords, OTPs, payment details or personal information.</p>',
                  '<p>Approved test site: <code>' + escape(demo_origin) + '</code></p>',
                  '<p role="status">' + escape(notice) + '</p><section><h2>Browser control</h2>']
+        if workspace is not None:
+            parts.append('<p><a style="color:#ff9c50" href="/human/files">Open synthetic file workspace</a></p>')
         sid = current.get("session_id")
         lease = current.get("lease_id")
         if current.get("quarantined"):
@@ -287,8 +293,12 @@ def create_human_console(runtime, store, sessions, *, console_origin, demo_origi
             # rejected requests, storage exceptions or authentication material.
             return _plain("Sandbox action unavailable or rejected.", 400)
 
-    return Starlette(routes=[Route("/human", page, methods=["GET"]),
-                             Route("/human/action", action, methods=["POST"])])
+    routes = [Route("/human", page, methods=["GET"]),
+              Route("/human/action", action, methods=["POST"])]
+    if workspace is not None:
+        from workspace_http import create_workspace_routes
+        routes.extend(create_workspace_routes(workspace, sessions, console_origin))
+    return Starlette(routes=routes)
 
 
 def compose_sandbox_apps(mcp_app, human_app, *, mcp_origin, human_origin):

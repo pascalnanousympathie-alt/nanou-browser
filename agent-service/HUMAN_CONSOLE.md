@@ -91,3 +91,11 @@ evidence of a real Chromium screen or real login.
 - Syntax and staged diff checks passed. Targeted secret/unrelated-project
   pattern scan found no match; this does not replace a security audit.
 - No real browser E2E, live login, hosted route, deployment or payment action.
+
+## Optional synthetic file workspace
+
+See PUBLIC_WORKSPACE.md for the separately authorized virtual file page,
+bounded multipart upload, attachment download, revision-checked removal,
+temporary model read/write grant and revocation. The optional module uses
+the same dedicated ledger and human session boundary; it is not enabled
+in the default entrypoint or the hosted preview.

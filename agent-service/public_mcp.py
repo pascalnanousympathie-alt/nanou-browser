@@ -69,10 +69,14 @@ class PublicMcpGuard:
 
 def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate,
                           pool_factory, *, owner_settings=None, max_accounts=2,
-                          idle_seconds=900):
+                          idle_seconds=900, workspace=None):
     if not isinstance(verifier, PublicOAuthVerifier) or not isinstance(gate, SandboxTenantGate):
         raise TypeError("Dedicated public sandbox verifier and ledger are required.")
     verifier.settings.require_separate_from_owner(owner_settings)
+    if workspace is not None:
+        from public_workspace import SandboxWorkspace
+        if not isinstance(workspace, SandboxWorkspace) or workspace.ledger is not gate.ledger:
+            raise ValueError("Dedicated sandbox workspace required.")
     runtime = PublicSandboxRuntime(gate, pool_factory, max_accounts=max_accounts,
                                    idle_seconds=idle_seconds)
 
@@ -129,6 +133,49 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
     async def browser_session_close(session_id: str) -> dict:
         """Close your own sandbox browser, even after quota exhaustion."""
         return await runtime.invoke("browser_session_close", {"session_id": session_id})
+
+    if workspace is not None:
+        # Only explicitly composed sandbox apps register these tools. Identity
+        # comes from the verified request ContextVar, not a tool argument.
+        @mcp.tool()
+        async def file_list() -> dict:
+            """List files in your human-approved synthetic virtual workspace."""
+            return await asyncio.to_thread(workspace.invoke, "file_list", {})
+
+        @mcp.tool()
+        async def file_info(path: str) -> dict:
+            """Read metadata and revision for a virtual file."""
+            return await asyncio.to_thread(workspace.invoke, "file_info", {"path": path})
+
+        @mcp.tool()
+        async def file_read(path: str, offset: int = 0) -> dict:
+            """Read up to 8000 characters of an approved UTF-8 virtual file."""
+            return await asyncio.to_thread(workspace.invoke, "file_read", {"path": path, "offset": offset})
+
+        @mcp.tool()
+        async def file_create(path: str, text: str) -> dict:
+            """Create a new UTF-8 file; never overwrite an existing destination."""
+            return await asyncio.to_thread(workspace.invoke, "file_create", {"path": path, "text": text})
+
+        @mcp.tool()
+        async def file_write(path: str, revision: str, text: str) -> dict:
+            """Replace approved synthetic text with an exact current revision (16 KiB limit)."""
+            return await asyncio.to_thread(workspace.invoke, "file_write", {"path": path, "revision": revision, "text": text})
+
+        @mcp.tool()
+        async def file_copy(path: str, revision: str, destination: str) -> dict:
+            """Copy approved text to a new relative path without overwriting."""
+            return await asyncio.to_thread(workspace.invoke, "file_copy", {"path": path, "revision": revision, "destination": destination})
+
+        @mcp.tool()
+        async def file_move(path: str, revision: str, destination: str) -> dict:
+            """Move an approved virtual text file to a new path with revision checking."""
+            return await asyncio.to_thread(workspace.invoke, "file_move", {"path": path, "revision": revision, "destination": destination})
+
+        @mcp.tool()
+        async def file_search(query: str) -> dict:
+            """Search approved virtual text files for a literal string."""
+            return await asyncio.to_thread(workspace.invoke, "file_search", {"query": query})
 
     inner = mcp.streamable_http_app()
     sdk_lifespan = inner.router.lifespan_context
