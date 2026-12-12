@@ -16,6 +16,7 @@ from typing import Any, Callable
 from anyio import CancelScope
 
 from tenant_policy import AccessDenied, SandboxTenantGate, TenantContext, _resource
+from manual_control import ManualLease
 
 PRINCIPAL: ContextVar[TenantContext | None] = ContextVar("nanou_public_principal", default=None)
 
@@ -39,6 +40,7 @@ class _Slot:
     session_id: str | None = None
     last_used: float = 0
     quarantined: bool = False
+    manual: ManualLease | None = None
 
 
 class PublicSandboxRuntime:
@@ -79,7 +81,13 @@ class PublicSandboxRuntime:
     async def _expire(self):
         now = time.monotonic()
         for owner, slot in list(self._slots.items()):
-            if now - slot.last_used >= self.idle_seconds:
+            # Quarantined cleanup retries are bounded by idle_seconds.
+            # A live manual lease has its own expiry, not the model idle timer.
+            if slot.manual is not None and not slot.quarantined:
+                expired = slot.manual.expired()
+            else:
+                expired = now - slot.last_used >= self.idle_seconds
+            if expired:
                 await self._destroy(owner, slot)
 
     async def invoke(self, name: str, arguments: dict) -> Any:
@@ -130,6 +138,10 @@ class PublicSandboxRuntime:
                 session_id = _resource(arguments.get("session_id"))
                 if slot is None or slot.session_id != session_id:
                     raise AccessDenied("Resource unavailable.")
+                if slot.manual is not None:
+                    # No model-visible status, screenshot, form contents, page
+                    # mutation or close while a human lease owns this context.
+                    raise AccessDenied("Session is reserved for manual control.")
                 if name == "browser_session_close":
                     # Local owner may retry cleanup of a quarantined pool even
                     # when the durable ownership ledger is unavailable.
@@ -155,6 +167,46 @@ class PublicSandboxRuntime:
             except Exception:
                 # Never echo database DSNs, OAuth tokens, browser errors or stack traces.
                 return {"error": "Sandbox operation failed."}
+
+    async def begin_manual(self, ctx: TenantContext, session_id: str, *, ttl_seconds: int = 180):
+        """Server-internal. Caller MUST independently verify human consent.
+
+        Not mounted as an MCP/REST endpoint. Uses the same lock as dispatch
+        so a lease cannot begin while a model operation is still running.
+        """
+        if PRINCIPAL.get() is not None or not isinstance(ctx, TenantContext):
+            raise AccessDenied("Separate human approval required.")
+        session_id = _resource(session_id)
+        if self._stopping or self._lock.locked():
+            raise AccessDenied("Sandbox busy. Retry later.")
+        async with self._lock:
+            await self._expire()
+            slot = self._slots.get(ctx.account)
+            if slot is None or slot.quarantined or slot.manual is not None or slot.session_id != session_id:
+                raise AccessDenied("Resource unavailable.")
+            await asyncio.to_thread(self.gate.require, ctx, "session", session_id)
+            slot.manual = ManualLease.create(ctx.account, session_id, ttl_seconds)
+            slot.last_used = time.monotonic()
+            return {"lease_id": slot.manual.lease_id, "session_id": session_id,
+                    "expires_in_seconds": ttl_seconds}
+
+    async def end_manual(self, ctx: TenantContext, session_id: str, lease_id: str):
+        """Server-internal. Destroy the context instead of returning it to AI.
+
+        Until a separately reviewed resume policy and UI exist, manual input
+        may contain secrets and must never be exposed after release.
+        """
+        if PRINCIPAL.get() is not None or not isinstance(ctx, TenantContext):
+            raise AccessDenied("Separate human approval required.")
+        session_id, lease_id = _resource(session_id), _resource(lease_id)
+        async with self._lock:
+            slot = self._slots.get(ctx.account)
+            if (slot is None or slot.session_id != session_id or slot.manual is None
+                    or slot.manual.lease_id != lease_id):
+                raise AccessDenied("Resource unavailable.")
+            with CancelScope(shield=True):
+                closed, ledger_ok = await self._destroy(ctx.account, slot)
+            return {"closed": closed, "ownership_cleanup_pending": not ledger_ok}
 
     async def maintain(self):
         while not self._stopping:

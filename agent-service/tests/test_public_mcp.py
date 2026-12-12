@@ -379,3 +379,89 @@ def test_postgres_mcp_usage_survives_application_reopen(keys, verifier):
         assert new != sid
         assert used(second.ledger, subject) == 3
         assert call(c, a, "browser_session_close", session_id=new)["closed"]
+
+
+def test_manual_lease_blocks_all_model_access_and_requires_separate_approval(env, keys):
+    from functools import partial
+    from tenant_policy import AccessDenied
+    a, b = issue(keys), issue(keys, "user-b")
+    ctx = TenantContext(account_id(CONFIG.issuer, "user-a"))
+    other = TenantContext(account_id(CONFIG.issuer, "user-b"))
+    with client(env) as c:
+        sid = call(c, a, "browser_session_create", url="https://example.com/")["session_id"]
+        with pytest.raises(AccessDenied):
+            c.portal.call(env.runtime.begin_manual, other, sid)
+
+        async def model_attempt():
+            reset = PRINCIPAL.set(ctx)
+            try:
+                with pytest.raises(AccessDenied):
+                    await env.runtime.begin_manual(ctx, sid)
+            finally:
+                PRINCIPAL.reset(reset)
+
+        c.portal.call(model_attempt)
+        lease = c.portal.call(partial(env.runtime.begin_manual, ctx, sid, ttl_seconds=60))
+        assert lease["expires_in_seconds"] == 60
+        calls = list(env.pools[0].calls)
+        before = used(env.ledger, "user-a")
+        for name in ("browser_session_status", "browser_snapshot", "browser_form_controls",
+                     "browser_navigate", "browser_scroll", "browser_screenshot", "browser_session_close"):
+            args = {"session_id": sid}
+            if name == "browser_navigate":
+                args["url"] = "https://example.com/other"
+            if name == "browser_scroll":
+                args.update(direction="down", pixels=200)
+            assert "error" in call(c, a, name, **args)
+        assert env.pools[0].calls == calls
+        assert used(env.ledger, "user-a") == before
+        assert "error" in call(c, b, "browser_snapshot", session_id=sid)
+        with pytest.raises(AccessDenied):
+            c.portal.call(env.runtime.begin_manual, ctx, sid)
+        with pytest.raises(AccessDenied):
+            c.portal.call(env.runtime.end_manual, other, sid, lease["lease_id"])
+        with pytest.raises(AccessDenied):
+            c.portal.call(env.runtime.end_manual, ctx, sid, str(uuid4()))
+        names = {x["name"] for x in rpc(c, a, "tools/list")["result"]["tools"]}
+        assert names == PUBLIC_TOOLS
+        assert c.post("/api/manual/approve", headers={"Authorization": "Bearer " + a}).status_code == 404
+        assert c.portal.call(env.runtime.end_manual, ctx, sid, lease["lease_id"])["closed"]
+        assert env.pools[0].closed
+        assert "error" in call(c, a, "browser_snapshot", session_id=sid)
+        new = call(c, a, "browser_session_create", url="https://example.com/new")["session_id"]
+        assert new != sid
+
+
+def test_manual_expiry_closes_not_resumes(env, keys):
+    from dataclasses import replace
+    a = issue(keys)
+    ctx = TenantContext(account_id(CONFIG.issuer, "user-a"))
+    with client(env) as c:
+        sid = call(c, a, "browser_session_create", url="https://example.com/")["session_id"]
+        c.portal.call(env.runtime.begin_manual, ctx, sid)
+        async def expire():
+            slot = env.runtime._slots[ctx.account]
+            slot.manual = replace(slot.manual, expires_monotonic=time.monotonic() - 1)
+        c.portal.call(expire)
+        assert "error" in call(c, a, "browser_snapshot", session_id=sid)
+        assert env.pools[0].closed
+        assert not any(x[0] == "snapshot" for x in env.pools[0].calls)
+
+
+def test_manual_close_failure_stays_quarantined(env, keys, monkeypatch):
+    a = issue(keys)
+    ctx = TenantContext(account_id(CONFIG.issuer, "user-a"))
+    with client(env) as c:
+        sid = call(c, a, "browser_session_create", url="https://example.com/")["session_id"]
+        lease = c.portal.call(env.runtime.begin_manual, ctx, sid)
+        pool = env.pools[0]
+        original = pool.close_all
+        async def failed():
+            raise RuntimeError("synthetic close failure")
+        monkeypatch.setattr(pool, "close_all", failed)
+        result = c.portal.call(env.runtime.end_manual, ctx, sid, lease["lease_id"])
+        assert result["closed"] is False
+        assert "error" in call(c, a, "browser_snapshot", session_id=sid)
+        monkeypatch.setattr(pool, "close_all", original)
+        assert c.portal.call(env.runtime.end_manual, ctx, sid, lease["lease_id"])["closed"]
+        assert pool.closed

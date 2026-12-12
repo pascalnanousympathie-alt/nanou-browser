@@ -101,3 +101,11 @@ not a deployment. The public sandbox subset deliberately excludes write,
 credential, agent, profile and filesystem tools. The owner preview and its
 32-tool development inventory are unchanged. Actual provider setup, approved
 isolated Chromium runtime and real browser E2E remain outstanding.
+
+## Persistent profile and manual-control foundation
+
+See PUBLIC_PROFILES.md for tenant-scoped encrypted profile persistence,
+key rotation, scoped one-use permits, and the manual lease gate that
+blocks model operations and closes the context on release or expiry.
+These are internal components only. Actual login UI, streaming, input,
+live Playwright capture/restore and real browser tests remain launch gates.

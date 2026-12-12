@@ -106,3 +106,11 @@ disabled in this public runtime.
   project pattern scan found no match. This is not a full security audit.
 - No live provider setup, real Chromium E2E, Docker build, public deployment,
   payment, or production change was performed.
+
+## Encrypted profiles and manual lease follow-up
+
+See PUBLIC_PROFILES.md. The sandbox now includes a separate internal
+encrypted profile store, scoped one-use consent permits, and a runtime
+manual-control exclusion gate. The public MCP tool inventory remains
+eight. No actual browser state capture/restore, manual input/display
+channel, or human login endpoint is enabled.
