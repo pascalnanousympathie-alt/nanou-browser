@@ -8,8 +8,12 @@ WORKDIR /app
 COPY agent-service/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY agent-service/server.py /app/server.py
+COPY agent-service/oauth_resource.py /app/oauth_resource.py
+COPY agent-service/browser_ui.html /app/browser_ui.html
 COPY agent-service/credential_vault.py /app/credential_vault.py
 COPY agent-service/credential_approval.py /app/credential_approval.py
+COPY agent-service/run_store.py /app/run_store.py
+COPY agent-service/migrations /app/migrations
 
 EXPOSE 8080
 CMD ["sh", "-c", "uvicorn server:app --host 0.0.0.0 --port ${PORT:-8080}"]
