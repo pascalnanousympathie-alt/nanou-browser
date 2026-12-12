@@ -1,0 +1,240 @@
+"""Offline public-edition billing reference. NOT connected to hosted MCP.
+
+Only a trusted server principal and a verified sandbox settlement may enter
+this boundary. SQLite is for local development, not Render Free durability.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import hashlib
+import re
+import sqlite3
+from pathlib import Path
+from uuid import uuid4
+
+FREE_MONTHLY_CREDITS = 1000
+PRO_USD_CENTS = 500
+PROVIDERS = frozenset({"MVOLA", "ORANGE_MONEY", "AIRTEL_MONEY", "BRED"})
+_REQUEST = re.compile(r"[A-Za-z0-9._:-]{8,128}\Z")
+_ACCOUNT = re.compile(r"[0-9a-f]{64}\Z")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id TEXT PRIMARY KEY,
+    sandbox_pro_until INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS monthly_usage (
+    account_id TEXT NOT NULL REFERENCES accounts(account_id),
+    month TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0 CHECK (used >= 0),
+    PRIMARY KEY (account_id, month)
+);
+CREATE TABLE IF NOT EXISTS sandbox_orders (
+    reference TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id),
+    request_key TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    amount_mga INTEGER NOT NULL CHECK (amount_mga >= 300),
+    created_at INTEGER NOT NULL,
+    notification_digest TEXT,
+    payment_reference TEXT UNIQUE,
+    settled_at INTEGER,
+    UNIQUE(account_id, request_key)
+);
+"""
+
+
+def account_id(issuer: str, subject: str) -> str:
+    """Call only after issuer/subject have been authenticated, never from tool args."""
+    for value in (issuer, subject):
+        if not isinstance(value, str) or not 1 <= len(value) <= 1024 or any(
+            ord(c) <= 32 or ord(c) == 127 for c in value
+        ):
+            raise ValueError("Invalid authenticated identity.")
+    return hashlib.sha256((issuer + "\0" + subject).encode()).hexdigest()
+
+
+def _time(now: datetime) -> tuple[int, str]:
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("A timezone-aware clock is required.")
+    utc = now.astimezone(timezone.utc)
+    return int(utc.timestamp()), utc.strftime("%Y-%m")
+
+
+def _account(value: str) -> str:
+    if not isinstance(value, str) or not _ACCOUNT.fullmatch(value):
+        raise ValueError("Invalid account identifier.")
+    return value
+
+
+def _digest(value: str) -> str:
+    if not isinstance(value, str) or not 16 <= len(value) <= 128:
+        raise ValueError("Invalid notification token.")
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+class SandboxLedger:
+    """Durable local transactions for synthetic/sandbox testing only."""
+
+    def __init__(self, path: Path, *, pro_price_mga: int):
+        if type(pro_price_mga) is not int or not 300 <= pro_price_mga <= 10**8:
+            raise ValueError("An explicit server-side MGA price is required.")
+        if str(path) == ":memory:":
+            raise ValueError("Use a dedicated on-disk development database.")
+        self.path = Path(path)
+        self.pro_price_mga = pro_price_mga
+        with self._connection() as db:
+            db.executescript(SCHEMA)
+
+    @contextmanager
+    def _connection(self):
+        db = sqlite3.connect(self.path, timeout=15, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            yield db
+        finally:
+            db.close()
+
+    @contextmanager
+    def _transaction(self):
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+    @staticmethod
+    def _ensure_account(db, owner):
+        db.execute("INSERT OR IGNORE INTO accounts(account_id) VALUES (?)", (owner,))
+
+    @staticmethod
+    def _state(db, owner, stamp, month):
+        account = db.execute(
+            "SELECT sandbox_pro_until FROM accounts WHERE account_id=?", (owner,)
+        ).fetchone()
+        usage = db.execute(
+            "SELECT used FROM monthly_usage WHERE account_id=? AND month=?", (owner, month)
+        ).fetchone()
+        pro = bool(account and account[0] > stamp)
+        used = usage[0] if usage else 0
+        return {"sandbox": True, "plan": "pro" if pro else "free", "month": month,
+                "used": used, "remaining": None if pro else max(0, FREE_MONTHLY_CREDITS-used),
+                "limit": None if pro else FREE_MONTHLY_CREDITS,
+                "pro_until": account[0] if account else 0}
+
+    def usage(self, owner: str, now: datetime) -> dict:
+        owner = _account(owner)
+        stamp, month = _time(now)
+        with self._transaction() as db:
+            return self._state(db, owner, stamp, month)
+
+    def consume(self, owner: str, now: datetime) -> dict:
+        """Reserve one attempted billable action atomically, before execution."""
+        owner = _account(owner)
+        stamp, month = _time(now)
+        with self._transaction() as db:
+            self._ensure_account(db, owner)
+            state = self._state(db, owner, stamp, month)
+            if state["plan"] == "free" and state["remaining"] == 0:
+                return {**state, "allowed": False}
+            db.execute("""INSERT INTO monthly_usage(account_id,month,used) VALUES (?,?,1)
+                       ON CONFLICT(account_id,month) DO UPDATE SET used=used+1""", (owner, month))
+            return {**self._state(db, owner, stamp, month), "allowed": True}
+
+    def create_intent(self, owner: str, request_key: str, provider: str, now: datetime) -> dict:
+        """Create a local quote; never creates a merchant payment or returns a pay URL."""
+        owner = _account(owner)
+        stamp, _ = _time(now)
+        if not isinstance(request_key, str) or not _REQUEST.fullmatch(request_key) or not isinstance(provider, str) or provider not in PROVIDERS:
+            raise ValueError("Invalid checkout request.")
+        with self._transaction() as db:
+            self._ensure_account(db, owner)
+            existing = db.execute(
+                "SELECT reference,provider,amount_mga FROM sandbox_orders WHERE account_id=? AND request_key=?",
+                (owner, request_key),
+            ).fetchone()
+            if existing:
+                if existing["provider"] != provider:
+                    raise ValueError("Idempotency key already belongs to a different provider.")
+                return {"reference": existing["reference"], "provider": provider,
+                        "amount_mga": existing["amount_mga"], "currency": "MGA", "sandbox": True}
+            reference = "NB-" + str(uuid4())
+            db.execute("""INSERT INTO sandbox_orders
+                       (reference,account_id,request_key,provider,amount_mga,created_at)
+                       VALUES (?,?,?,?,?,?)""",
+                       (reference, owner, request_key, provider, self.pro_price_mga, stamp))
+            return {"reference": reference, "provider": provider, "amount_mga": self.pro_price_mga,
+                    "currency": "MGA", "sandbox": True}
+
+    def bind_sandbox_readback(self, owner: str, reference: str, data: dict) -> None:
+        """Internal: bind token only from independently authenticated Papi read-back."""
+        owner = _account(owner)
+        with self._transaction() as db:
+            order = db.execute(
+                "SELECT * FROM sandbox_orders WHERE reference=? AND account_id=?", (reference, owner)
+            ).fetchone()
+            if not order or not isinstance(data, dict) or (
+                data.get("isTestMode") is not True
+                or data.get("merchantPaymentReference") != reference
+                or type(data.get("amount")) is not int or data["amount"] != order["amount_mga"]
+                or data.get("currency") != "MGA"
+                or data.get("paymentMethod") not in (None, order["provider"])
+                or data.get("linkStatus") != "ACTIVE"
+                or data.get("paymentStatus") not in (None, "PENDING")
+            ):
+                raise ValueError("Sandbox checkout read-back mismatch.")
+            digest = _digest(data.get("notificationToken"))
+            if order["notification_digest"] and order["notification_digest"] != digest:
+                raise ValueError("Checkout token cannot be replaced.")
+            db.execute("UPDATE sandbox_orders SET notification_digest=? WHERE reference=?", (digest, reference))
+
+    def settle_verified_sandbox(self, callback: dict, readback: dict, now: datetime) -> dict:
+        """Internal only. Caller MUST first verify raw webhook HMAC and obtain read-back
+        over an authenticated provider channel. Never call with request-provided read-back.
+        """
+        stamp, month = _time(now)
+        if not isinstance(callback, dict) or not isinstance(readback, dict):
+            raise ValueError("Invalid sandbox settlement.")
+        reference = callback.get("merchantPaymentReference")
+        payment_ref = callback.get("paymentReference")
+        if not isinstance(reference, str) or not isinstance(payment_ref, str) or not _REQUEST.fullmatch(payment_ref):
+            raise ValueError("Invalid payment reference.")
+        with self._transaction() as db:
+            order = db.execute("SELECT * FROM sandbox_orders WHERE reference=?", (reference,)).fetchone()
+            if not order or not order["notification_digest"]:
+                raise ValueError("Unknown or unbound checkout.")
+            if (
+                readback.get("isTestMode") is not True or readback.get("linkStatus") != "PAID"
+                or callback.get("paymentStatus") != "SUCCESS" or readback.get("paymentStatus") != "SUCCESS"
+                or readback.get("papiPaymentReference") != payment_ref
+                or readback.get("merchantPaymentReference") != reference
+                or callback.get("currency") != "MGA" or readback.get("currency") != "MGA"
+                or type(callback.get("amount")) is not int or callback["amount"] != order["amount_mga"]
+                or type(readback.get("amount")) is not int or readback["amount"] != order["amount_mga"]
+                or callback.get("paymentMethod") != order["provider"] or readback.get("paymentMethod") != order["provider"]
+                or type(callback.get("fee")) is not int or not 0 <= callback["fee"] <= order["amount_mga"]
+                or _digest(callback.get("notificationToken")) != order["notification_digest"]
+                or _digest(readback.get("notificationToken")) != order["notification_digest"]
+            ):
+                raise ValueError("Sandbox settlement mismatch.")
+            owner = order["account_id"]
+            if order["settled_at"] is not None:
+                if order["payment_reference"] != payment_ref:
+                    raise ValueError("Settled checkout cannot change payment reference.")
+                return {"duplicate": True, **self._state(db, owner, stamp, month)}
+            other = db.execute("SELECT reference FROM sandbox_orders WHERE payment_reference=?", (payment_ref,)).fetchone()
+            if other:
+                raise ValueError("Payment reference already used.")
+            previous = db.execute("SELECT sandbox_pro_until FROM accounts WHERE account_id=?", (owner,)).fetchone()[0]
+            # Development convention: 30 days per verified sandbox purchase.
+            # A production recurring calendar contract requires separate approval.
+            expires = max(stamp, previous) + int(timedelta(days=30).total_seconds())
+            db.execute("UPDATE accounts SET sandbox_pro_until=? WHERE account_id=?", (expires, owner))
+            db.execute("UPDATE sandbox_orders SET payment_reference=?,settled_at=? WHERE reference=?",
+                       (payment_ref, stamp, reference))
+            return {"duplicate": False, **self._state(db, owner, stamp, month)}
