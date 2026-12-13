@@ -45,3 +45,19 @@ for external webhook delivery validation. Existing links without a callback
 URL are not silently recreated.
 
 Reference: https://docs.papi.mg/docs/api/payment-link/get-payment-link-status/
+
+
+## Dedicated callback checkout
+
+The checkout candidate optionally accepts an operator-verified temporary
+Cloudflare Quick Tunnel receiver, using only the exact HTTPS
+`/sandbox/papi/notify` path. The URL is fixed at adapter construction,
+not supplied by checkout users. The creation response must echo the same
+notification URL before the hosted payment URL is exposed. A missing or
+different echo stops the checkout and preserves the one-shot claim.
+
+This is a deliberately limited QA configuration, not a general public
+callback domain policy. The receiver must be a dedicated sandbox instance,
+reachable over HTTPS, and have the dedicated signing secret securely
+provisioned before creating a new test checkout. Do not attach this to
+the existing noVNC tunnel. The existing paid order is not recreated.

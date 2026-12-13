@@ -19,15 +19,33 @@ class PapiSandboxCheckout:
 
     The local development ledger owns price, identity, reference and reservation.
     One POST per reference: ambiguous failures require operator reconciliation,
-    never automatic creation of a second link. No callback URL, customer PII or
-    real payment is submitted by this adapter.
+    never automatic creation of a second link. An optional verified, dedicated
+    HTTPS sandbox receiver may be configured by the operator, never by a
+    checkout caller. No customer PII or real payment is submitted.
     """
-    def __init__(self, api_key, *, shop_code, sandbox_shop_verified=False):
+    def __init__(self, api_key, *, shop_code, sandbox_shop_verified=False,
+                 notification_url=None, sandbox_callback_verified=False):
         if not isinstance(shop_code, str) or not SHOP.fullmatch(shop_code):
             raise ValueError("Invalid dedicated sandbox shop code.")
         self._reader = PapiSandboxReadback(api_key, sandbox_shop_verified=sandbox_shop_verified)
         self._api_key = api_key
         self._shop_code = shop_code
+        self._notification_url = self._verified_callback(notification_url, sandbox_callback_verified)
+
+    @staticmethod
+    def _verified_callback(url, verified):
+        if url is None:
+            return None
+        if verified is not True or not isinstance(url, str) or len(url) > 256:
+            raise ValueError("Dedicated sandbox callback verification required.")
+        # The temporary QA receiver is deliberately restricted to a dedicated
+        # Cloudflare Quick Tunnel with the exact standalone webhook path.
+        # No arbitrary host, credentials, query, fragment, port or path.
+        if not re.fullmatch(
+                r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com/sandbox/papi/notify",
+                url, re.ASCII):
+            raise ValueError("Invalid dedicated sandbox callback URL.")
+        return url
 
     def _validate_url(self, link, provider):
         if not isinstance(link, str) or len(link) > 4096 or any(
@@ -57,6 +75,8 @@ class PapiSandboxCheckout:
             "validDuration": 1, "testReason": "Internal sandbox verification",
             "paymentTester": "MERCHANT_DEV",
         }
+        if self._notification_url is not None:
+            body["notificationUrl"] = self._notification_url
         try:
             with httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0),
                               follow_redirects=False, trust_env=False) as client:
@@ -80,6 +100,8 @@ class PapiSandboxCheckout:
                     or normalize_mga(data.get("amount")) != order["amount_mga"]
                     or data.get("currency") != "MGA" or data.get("displayCurrency") != "MGA"):
                 raise ValueError("Checkout quote mismatch.")
+            if data.get("notificationUrl") != self._notification_url:
+                raise ValueError("Checkout callback mismatch.")
             token = data.get("notificationToken")
             if not isinstance(token, str) or not 16 <= len(token) <= 128:
                 raise ValueError("Invalid checkout token.")

@@ -13,7 +13,7 @@ CODE = "TEST1"
 LINK = "https://payment-form.papi.mg/TEST1/payments/aaa.bbb.ccc/mobile/MVOLA"
 
 
-def install_transport(monkeypatch, *, post=None, get=None, post_status=200):
+def install_transport(monkeypatch, *, post=None, get=None, post_status=200, notification_url=None):
     calls = []
     def handler(request):
         assert request.headers["Token"] == KEY
@@ -23,11 +23,16 @@ def install_transport(monkeypatch, *, post=None, get=None, post_status=200):
             body = json.loads(request.content)
             assert body["amount"] == QUOTE and body["currency"] == "MGA"
             assert body["provider"] == "MVOLA"
-            assert "payerPhone" not in body and "notificationUrl" not in body
+            assert "payerPhone" not in body
+            if notification_url is None:
+                assert "notificationUrl" not in body
+            else:
+                assert body["notificationUrl"] == notification_url
             handler.reference = body["reference"]
             data = {"amount": float(QUOTE), "currency": "MGA", "displayCurrency": "MGA",
                     "paymentReference": handler.reference, "paymentLink": LINK,
-                    "notificationToken": TOKEN, **(post or {})}
+                    "notificationToken": TOKEN, "notificationUrl": notification_url,
+                    **(post or {})}
             status = post_status
         else:
             assert str(request.url) == PAPI_LINKS + handler.reference
@@ -119,3 +124,50 @@ def test_claim_is_atomic_and_tenant_bound(ledger):
             return False
     with ThreadPoolExecutor(max_workers=8) as pool:
         assert sum(pool.map(claim, range(16))) == 1
+
+
+CALLBACK = "https://synthetic-qa.trycloudflare.com/sandbox/papi/notify"
+
+
+def test_verified_callback_is_sent_and_echoed(ledger, monkeypatch):
+    calls = install_transport(monkeypatch, notification_url=CALLBACK)
+    c = PapiSandboxCheckout(KEY, shop_code=CODE, sandbox_shop_verified=True,
+                            notification_url=CALLBACK, sandbox_callback_verified=True)
+    result = c.create(ledger, A, "callback-123", "MVOLA", NOW)
+    assert result["sandbox"] is True and calls == ["POST", "GET"]
+    assert ledger.usage(A, NOW)["plan"] == "free"
+
+
+@pytest.mark.parametrize("url", [
+    "http://synthetic-qa.trycloudflare.com/sandbox/papi/notify",
+    "https://localhost/sandbox/papi/notify",
+    "https://synthetic-qa.trycloudflare.com.evil.example/sandbox/papi/notify",
+    "https://user@synthetic-qa.trycloudflare.com/sandbox/papi/notify",
+    CALLBACK + "?secret=synthetic",
+    CALLBACK + "#fragment",
+    "https://synthetic-qa.trycloudflare.com:443/sandbox/papi/notify",
+    "https://synthetic-qa.trycloudflare.com/other",
+])
+def test_callback_rejects_non_dedicated_urls(url):
+    with pytest.raises(ValueError):
+        PapiSandboxCheckout(KEY, shop_code=CODE, sandbox_shop_verified=True,
+                            notification_url=url, sandbox_callback_verified=True)
+
+
+def test_callback_requires_independent_verification():
+    with pytest.raises(ValueError):
+        PapiSandboxCheckout(KEY, shop_code=CODE, sandbox_shop_verified=True,
+                            notification_url=CALLBACK)
+
+
+@pytest.mark.parametrize("echo", [None, "https://different.trycloudflare.com/sandbox/papi/notify"])
+def test_callback_echo_mismatch_does_not_expose_checkout(ledger, monkeypatch, echo):
+    calls = install_transport(monkeypatch, notification_url=CALLBACK,
+                              post={"notificationUrl": echo})
+    c = PapiSandboxCheckout(KEY, shop_code=CODE, sandbox_shop_verified=True,
+                            notification_url=CALLBACK, sandbox_callback_verified=True)
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            c.create(ledger, A, "callback-123", "MVOLA", NOW)
+    assert calls == ["POST"]
+    assert ledger.usage(A, NOW)["plan"] == "free"
