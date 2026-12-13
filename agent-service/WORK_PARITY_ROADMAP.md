@@ -160,3 +160,13 @@ PostgreSQL/native-artifact regression, real sandbox-enabled Chromium with
 synthetic page fixtures, and a local owner Docker build. It does not
 replace the self-hosted workflow, deploy a service or provision a public
 execution worker. Actual GitHub Actions job results are required as evidence.
+
+## Local connector orchestration and integrated real-browser gate
+
+See PUBLIC_CONNECTORS.md and HOSTED_CI.md. The optional local directory
+adds four connector operations and fixed read-only dispatch through the
+same authenticated browser/workspace/job modules. Fully composed
+development inventory is 32 tools; external MCP connectivity remains
+unimplemented. The hosted Chromium job now includes an actual HTTP/MCP
+human-control and encrypted-profile roundtrip test in addition to the
+adapter-level test. Results require verification at the exact commit.

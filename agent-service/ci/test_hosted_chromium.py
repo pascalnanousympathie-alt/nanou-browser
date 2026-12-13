@@ -65,3 +65,105 @@ def test_actual_chromium_manual_capture_restore_and_isolation():
                 await pool.close_all()
 
     asyncio.run(exercise())
+
+
+# Reuse only test identities and the existing human-consent HTTP helpers.
+from base64 import b64decode
+import re
+from types import SimpleNamespace
+
+from starlette.testclient import TestClient
+from commercial_store import SandboxLedger
+from human_console import HumanSessions, compose_sandbox_apps, create_human_console
+from profile_consent import ProfileConsentRegistry
+from public_mcp import create_public_mcp_app
+from public_profile_store import SandboxProfileStore
+from public_workspace import SandboxWorkspace
+from tenant_policy import SandboxTenantGate
+from test_public_mcp import OWNER_CONFIG, keys, verifier, issue, call, used
+from test_human_console import MCP_ORIGIN, HUMAN, context, human_login, field, post
+
+
+def test_actual_mcp_human_profile_roundtrip(tmp_path, verifier, keys):
+    """Real Chromium through ASGI/MCP and separately authenticated HTTP forms."""
+    ledger = SandboxLedger(tmp_path / "hosted-human.sqlite", pro_price_mga=25000)
+    pools = []
+
+    def factory():
+        pool = FixturePool(frozenset({ORIGIN}), human_demo_origin=ORIGIN)
+        pools.append(pool)
+        return pool
+
+    workspace = SandboxWorkspace(ledger)
+    mcp, _, runtime = create_public_mcp_app(
+        verifier, SandboxTenantGate(ledger), factory,
+        owner_settings=OWNER_CONFIG, workspace=workspace, connectors=True)
+    sessions = HumanSessions()
+    store = SandboxProfileStore(ledger, keys={"ci-v1": os.urandom(32)}, active_key="ci-v1",
+                                test_origins=frozenset({ORIGIN}), consent=ProfileConsentRegistry())
+    human = create_human_console(runtime, store, sessions, console_origin=HUMAN,
+                                 demo_origin=ORIGIN, workspace=workspace)
+    app = compose_sandbox_apps(mcp, human, mcp_origin=MCP_ORIGIN, human_origin=HUMAN)
+    env = SimpleNamespace(sessions=sessions)
+    a, b = issue(keys, "user-a"), issue(keys, "user-b")
+    value = "synthetic-hosted-roundtrip"
+
+    with TestClient(app, base_url=MCP_ORIGIN) as c:
+        sid = call(c, a, "browser_session_create", url=ORIGIN + "/")["session_id"]
+        assert "Synthetic browser validation" in call(c, a, "browser_snapshot", session_id=sid)["text"]
+        assert "error" in call(c, b, "browser_snapshot", session_id=sid)
+        assert c.get(HUMAN + "/human").status_code == 401
+        human_login(env, c, "user-a")
+        page = c.get(HUMAN + "/human")
+        manual = post(c, page, "takeover", session_id=sid, confirm="yes")
+        lease = field(manual, "lease_id")
+        before = used(ledger, "user-a")
+        for tool in ("browser_snapshot", "browser_screenshot", "browser_form_controls", "browser_session_close"):
+            assert "error" in call(c, a, tool, session_id=sid)
+        assert "error" in call(c, a, "connector_invoke", connector="browser",
+                               tool="browser_snapshot", arguments={"session_id": sid})
+        assert used(ledger, "user-a") == before
+
+        frame = post(c, manual, "frame", session_id=sid, lease_id=lease)
+        assert frame.status_code == 200
+        png = b64decode(re.search(r'data:image/png;base64,([A-Za-z0-9+/=]+)', frame.text)[1])
+        assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 100
+
+        async def coordinates():
+            box = await pools[0].get(sid).page.locator("#demo").bounding_box()
+            return int(box["x"] + box["width"]/2), int(box["y"] + box["height"]/2)
+
+        # Test-only geometry read; actual interaction uses the human route.
+        x, y = c.portal.call(coordinates)
+        clicked = post(c, frame, "click", session_id=sid, lease_id=lease, x=str(x), y=str(y))
+        typed = post(c, clicked, "text", session_id=sid, lease_id=lease, value=value)
+        assert typed.status_code == 200 and value not in typed.text
+
+        async def saved_value(pool, session_id):
+            return await pool.get(session_id).page.evaluate("localStorage.getItem('demo')")
+
+        assert c.portal.call(saved_value, pools[0], sid) == value
+        saved = post(c, typed, "save", session_id=sid, lease_id=lease, origin=ORIGIN, confirm="yes")
+        assert "Encrypted test profile saved" in saved.text and value not in saved.text
+        pid = field(saved, "profile_id")
+        assert len(store.list_metadata(context("user-a"))) == 1
+        assert store.list_metadata(context("user-b")) == []
+
+        closed = post(c, saved, "release", session_id=sid, lease_id=lease, confirm="yes")
+        assert closed.status_code == 200
+        assert "error" in call(c, a, "browser_snapshot", session_id=sid)
+        assert pools[0]._browser is None
+
+        other = call(c, b, "browser_session_create", url=ORIGIN + "/")["session_id"]
+        assert c.portal.call(saved_value, pools[1], other) is None
+        restored = post(c, closed, "restore", profile_id=pid, origin=ORIGIN, confirm="yes")
+        assert restored.status_code == 200, restored.text
+        new_sid, new_lease = field(restored, "session_id"), field(restored, "lease_id")
+        assert new_sid != sid and c.portal.call(saved_value, pools[2], new_sid) == value
+        assert "error" in call(c, a, "browser_snapshot", session_id=new_sid)
+        assert "error" in call(c, b, "browser_snapshot", session_id=new_sid)
+        ended = post(c, restored, "release", session_id=new_sid, lease_id=new_lease, confirm="yes")
+        revoked = post(c, ended, "revoke", profile_id=pid, confirm="yes")
+        assert revoked.status_code == 200 and not store.list_metadata(context("user-a"))
+        assert call(c, b, "browser_session_close", session_id=other)["closed"]
+    assert all(pool._browser is None for pool in pools)

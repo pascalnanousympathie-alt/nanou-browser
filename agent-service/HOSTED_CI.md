@@ -50,3 +50,19 @@ is required before claiming browser success.
 First-run image gate also passed: Docker built the image and the
 network-disabled import smoke printed "Owner image imports successfully".
 No container or image was published.
+
+## Verified hosted baseline and subsequent integration
+
+Corrected run 49066270065 at e78d7de: all three jobs passed. Python
+295 passed, no failures/errors/skips; JavaScript 1 passed; owner Docker
+image imported with network disabled; Ubuntu 22.04 non-root namespace
+probe and real Chromium fixture test passed (1 test). No sandbox setting
+was disabled. This establishes an ephemeral development/test worker,
+not a permanent public compute service.
+
+The next Chromium gate additionally covers actual authenticated MCP
+transport, separate human HTTP consent forms, private screenshots and
+input, encrypted profile save/restore/revocation, two tenant contexts,
+connector denial during manual control and cleanup with actual Chromium.
+It uses synthetic identity and synthetic intercepted pages; no actual
+identity provider or public deployment is involved.

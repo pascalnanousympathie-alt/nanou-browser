@@ -69,7 +69,7 @@ class PublicMcpGuard:
 
 def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate,
                           pool_factory, *, owner_settings=None, max_accounts=2,
-                          idle_seconds=900, workspace=None, jobs=None, artifacts=None):
+                          idle_seconds=900, workspace=None, jobs=None, artifacts=None, connectors=False):
     if not isinstance(verifier, PublicOAuthVerifier) or not isinstance(gate, SandboxTenantGate):
         raise TypeError("Dedicated public sandbox verifier and ledger are required.")
     verifier.settings.require_separate_from_owner(owner_settings)
@@ -87,6 +87,13 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
             raise ValueError("Artifacts must use the same explicit synthetic workspace.")
     runtime = PublicSandboxRuntime(gate, pool_factory, max_accounts=max_accounts,
                                    idle_seconds=idle_seconds)
+
+    if type(connectors) is not bool:
+        raise ValueError("Connector registry requires explicit boolean opt-in.")
+    registry = None
+    if connectors:
+        from public_connectors import LocalConnectorRegistry
+        registry = LocalConnectorRegistry(runtime, workspace=workspace, jobs=jobs)
 
     p = urlsplit(verifier.settings.resource)
     mcp = FastMCP(
@@ -246,6 +253,27 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
         async def pdf_create(path: str, title: str, paragraphs: list[str]) -> dict:
             """Generate a bounded plain-text PDF with supported Latin glyphs."""
             return await asyncio.to_thread(artifacts.invoke, "pdf_create", {"path": path, "title": title, "paragraphs": paragraphs})
+
+    if registry is not None:
+        @mcp.tool()
+        async def connector_list() -> dict:
+            """List registered local read-only sandbox modules; no external MCP connections."""
+            return await registry.invoke("connector_list", {})
+
+        @mcp.tool()
+        async def connector_status(connector: str) -> dict:
+            """Inspect registration and mode of a local connector, not external health."""
+            return await registry.invoke("connector_status", {"connector": connector})
+
+        @mcp.tool()
+        async def connector_tools_list(connector: str) -> dict:
+            """List the explicitly allowlisted read-only operations and argument types."""
+            return await registry.invoke("connector_tools_list", {"connector": connector})
+
+        @mcp.tool()
+        async def connector_invoke(connector: str, tool: str, arguments: dict) -> dict:
+            """Invoke one allowlisted local read operation with existing authorization and quota checks."""
+            return await registry.invoke("connector_invoke", {"connector": connector, "tool": tool, "arguments": arguments})
 
     inner = mcp.streamable_http_app()
     sdk_lifespan = inner.router.lifespan_context
