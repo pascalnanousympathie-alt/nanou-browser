@@ -32,7 +32,8 @@ def create_app():
     if os.name != "posix" or os.geteuid() == 0:
         raise RuntimeError("Public sandbox requires a separate non-root worker.")
     try:
-        settings = PublicOAuthSettings(*(os.environ[k].strip() for k in PUBLIC_CONFIG_KEYS))
+        settings = PublicOAuthSettings(*(os.environ[k].strip() for k in PUBLIC_CONFIG_KEYS),
+            quota_admin_claim=os.environ.get("NANOU_PUBLIC_OAUTH_ADMIN_EMAIL_CLAIM") or None)
         origins = frozenset(x.strip() for x in os.environ["NANOU_PUBLIC_TEST_ORIGINS"].split(",") if x.strip())
         # Validate before connecting to any database or starting a browser.
         PublicBrowserPool(origins)
@@ -54,7 +55,8 @@ def create_app():
                                        os.environ["NANOU_PUBLIC_CLOUD_GATEWAY_SECRET"])
         ledger = PostgresSandboxLedger(dsn, pro_price_mga=price)
         app, _, _ = create_public_mcp_app(
-            PublicOAuthVerifier(settings), SandboxTenantGate(ledger),
+            PublicOAuthVerifier(settings, quota_ledger=ledger if settings.quota_admin_claim else None),
+            SandboxTenantGate(ledger),
             lambda: PublicBrowserPool(origins), owner_settings=None, cloud=cloud,
         )
         return app

@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS accounts (
     account_id TEXT PRIMARY KEY,
     sandbox_pro_until INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS quota_admins (
+    email TEXT PRIMARY KEY,
+    account_id TEXT UNIQUE REFERENCES accounts(account_id),
+    valid_until INTEGER NOT NULL DEFAULT 0 CHECK (valid_until >= 0)
+);
 CREATE TABLE IF NOT EXISTS monthly_usage (
     account_id TEXT NOT NULL REFERENCES accounts(account_id),
     month TEXT NOT NULL,
@@ -65,6 +70,16 @@ def _time(now: datetime) -> tuple[int, str]:
 def _account(value: str) -> str:
     if not isinstance(value, str) or not _ACCOUNT.fullmatch(value):
         raise ValueError("Invalid account identifier.")
+    return value
+
+
+def _admin_email(value):
+    # Match exact normalized addresses only: no alias, dot or plus rewriting.
+    if not isinstance(value, str) or not value.isascii() or len(value) > 254:
+        return None
+    value = value.lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,188}[a-z0-9]", value):
+        return None
     return value
 
 
@@ -112,6 +127,34 @@ class SandboxLedger:
     def _ensure_account(db, owner):
         db.execute("INSERT INTO accounts(account_id) VALUES (?) ON CONFLICT(account_id) DO NOTHING", (owner,))
 
+    def sync_quota_admin(self, owner, verified_email, token_expires, now):
+        """Internal trusted OAuth path only; never expose as an MCP tool.
+
+        An allowlisted email is bound once to a verified issuer/subject hash.
+        The short lease cannot outlive the verified token. Changing email or
+        losing the verified claim revokes the lease, not the identity binding.
+        A different subject cannot take over an already bound address.
+        """
+        owner = _account(owner)
+        stamp, _ = _time(now)
+        email = _admin_email(verified_email)
+        valid = (email is not None and type(token_expires) is int
+                 and stamp < token_expires <= stamp + 3600)
+        with self._transaction() as db:
+            bound = db.execute("SELECT email FROM quota_admins WHERE account_id=?", (owner,)).fetchone()
+            if not valid or (bound and bound[0] != email):
+                if bound:
+                    db.execute("UPDATE quota_admins SET valid_until=0 WHERE account_id=?", (owner,))
+                return False
+            row = db.execute("SELECT account_id FROM quota_admins WHERE email=?", (email,)).fetchone()
+            if row is None or row[0] not in (None, owner):
+                return False
+            self._ensure_account(db, owner)
+            db.execute("""UPDATE quota_admins SET account_id=?,valid_until=?
+                       WHERE email=? AND (account_id IS NULL OR account_id=?)""",
+                       (owner, min(token_expires, stamp + 900), email, owner))
+            return True
+
     @staticmethod
     def _state(db, owner, stamp, month):
         account = db.execute(
@@ -120,11 +163,15 @@ class SandboxLedger:
         usage = db.execute(
             "SELECT used FROM monthly_usage WHERE account_id=? AND month=?", (owner, month)
         ).fetchone()
+        admin = bool(db.execute(
+            "SELECT 1 FROM quota_admins WHERE account_id=? AND valid_until>?", (owner, stamp)
+        ).fetchone())
         pro = bool(account and account[0] > stamp)
+        unlimited = admin or pro
         used = usage[0] if usage else 0
-        return {"sandbox": True, "plan": "pro" if pro else "free", "month": month,
-                "used": used, "remaining": None if pro else max(0, FREE_MONTHLY_CREDITS-used),
-                "limit": None if pro else FREE_MONTHLY_CREDITS,
+        return {"sandbox": True, "plan": "admin" if admin else "pro" if pro else "free", "month": month,
+                "used": used, "remaining": None if unlimited else max(0, FREE_MONTHLY_CREDITS-used),
+                "limit": None if unlimited else FREE_MONTHLY_CREDITS,
                 "pro_until": account[0] if account else 0}
 
     def usage(self, owner: str, now: datetime) -> dict:

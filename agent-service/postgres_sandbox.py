@@ -15,6 +15,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
 MIGRATION = Path(__file__).with_name("sandbox_migrations") / "001_sandbox_ledger.sql"
+ADMIN_MIGRATION = MIGRATION.with_name("006_admin_quota_allowlist.sql")
 
 
 class _LedgerRow(tuple):
@@ -68,9 +69,10 @@ class PostgresSandboxLedger(SandboxLedger):
         self.pro_price_mga = pro_price_mga
         with self._connection() as db:
             db.execute("CREATE SCHEMA IF NOT EXISTS nanou_browser_sandbox")
-            for statement in MIGRATION.read_text(encoding="utf-8").split(";"):
-                if statement.strip():
-                    db.execute(statement)
+            for migration in (MIGRATION, ADMIN_MIGRATION):
+                for statement in migration.read_text(encoding="utf-8").split(";"):
+                    if statement.strip():
+                        db.execute(statement)
 
     @contextmanager
     def _connection(self):

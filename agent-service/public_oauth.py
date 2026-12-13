@@ -6,6 +6,8 @@ No owner token, API key, caller-supplied subject, or email-based identity.
 """
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -22,6 +24,7 @@ class PublicOAuthSettings:
     client_id: str
     scope: str
     user_access_claim: str
+    quota_admin_claim: str | None = None
 
     def __post_init__(self):
         # Reuse the established fixed-resource, client and scope validation;
@@ -34,6 +37,12 @@ class PublicOAuthSettings:
         if (claim.netloc != resource.netloc or not claim.path.startswith("/claims/")
                 or claim.path == "/claims/"):
             raise ValueError("Use a dedicated, namespaced user-access claim.")
+        if self.quota_admin_claim is not None:
+            _https_url(self.quota_admin_claim)
+            admin = urlsplit(self.quota_admin_claim)
+            if (admin.netloc != resource.netloc or not admin.path.startswith("/claims/")
+                    or admin.path == "/claims/" or self.quota_admin_claim == self.user_access_claim):
+                raise ValueError("Use a separate namespaced verified Google email claim.")
 
     @property
     def metadata_url(self):
@@ -55,10 +64,13 @@ class PublicOAuthSettings:
 
 
 class PublicOAuthVerifier(OAuthVerifier):
-    def __init__(self, settings: PublicOAuthSettings):
+    def __init__(self, settings: PublicOAuthSettings, *, quota_ledger=None):
         if not isinstance(settings, PublicOAuthSettings):
             raise TypeError("Separate public OAuth settings required.")
+        if bool(settings.quota_admin_claim) != (quota_ledger is not None):
+            raise ValueError("Verified admin claim and private ledger must be configured together.")
         super().__init__(settings)
+        self._quota_ledger = quota_ledger
 
     async def verify(self, token: str) -> bool:
         # Do not accidentally substitute this verifier into the old BearerGuard.
@@ -73,6 +85,22 @@ class PublicOAuthVerifier(OAuthVerifier):
         if claims.get("gty") == "client-credentials" or claims["sub"].endswith("@clients"):
             return None
         try:
-            return TenantContext(account_id(self.settings.issuer, claims["sub"]))
+            ctx = TenantContext(account_id(self.settings.issuer, claims["sub"]))
         except ValueError:
             return None
+        if self._quota_ledger is not None:
+            # The IdP policy must emit this claim solely from its verified
+            # Google identity fields, never request/user-editable metadata.
+            admin = claims.get(self.settings.quota_admin_claim)
+            email = None
+            if (claims["sub"].startswith("google-oauth2|") and isinstance(admin, dict)
+                    and set(admin) == {"email", "email_verified", "connection"}
+                    and admin["email_verified"] is True and admin["connection"] == "google-oauth2"):
+                email = admin["email"]
+            try:
+                await asyncio.to_thread(self._quota_ledger.sync_quota_admin,
+                                        ctx.account, email, claims["exp"], datetime.now(timezone.utc))
+            except Exception:
+                # Never allow an unverifiable admin lease to leak into a call.
+                return None
+        return ctx

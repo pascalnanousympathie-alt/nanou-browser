@@ -202,3 +202,37 @@ bound and no fallback. A provider failure remains a consumed attempt;
 never refund or replay it automatically. The closed deployment remains
 the default.
 https://developers.cloudflare.com/changelog/post/2026-11-05-planned-model-deprecations/
+
+
+## Private quota administrators (migrations 006 and 007)
+
+The operator may seed exact email addresses into quota_admins in the private
+dedicated database; never commit actual addresses to the public repository.
+Rows begin unbound, with valid_until=0. No quota exemption is active until a
+verified Google identity authenticates through the separate public OAuth
+resource. Configure NANOU_PUBLIC_OAUTH_ADMIN_EMAIL_CLAIM as a distinct
+resource-origin /claims/verified_google_email URL. The trusted IdP action
+must emit only the following object, derived from the authenticated Google
+connection and provider-controlled verified email (never user_metadata,
+request attributes, or client claims): {"email":"<verified identity>",
+"email_verified":true,"connection":"google-oauth2"}. The access token must
+also pass the existing issuer, audience, client, scope, expiry, and signed
+interactive-user checks. Only google-oauth2| subjects qualify.
+
+The first matching verified identity permanently binds its issuer/subject
+hash to the allowlist row. A different subject cannot claim it. Each
+authorized request refreshes a lease for at most 15 minutes, never beyond
+token expiry. Missing or invalid verified identity removes the lease;
+removing the allowlist row revokes the exemption. Rebinding a subject is
+an explicit operator action, not an app tool. No privileges are granted
+to billing, credentials, other users' sessions/files, the platform account,
+or production. The quota admin plan is not paid Pro.
+
+Admin attempts are still recorded. They bypass the 1000 monthly credits
+and the cloud per-account daily attempt cap; the global daily operation caps,
+Free evidence freshness, telemetry thresholds, replay protections, ownership,
+concurrency and provider hard limits are unchanged. Migration 007 replaces
+the existing private reservation function; do not grant it directly to
+the gateway. No runtime role may edit the private allowlist. Public OAuth
+and the signed email claim must be configured and verified before any
+real administrator can acquire a lease.
