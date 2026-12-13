@@ -69,7 +69,7 @@ class PublicMcpGuard:
 
 def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate,
                           pool_factory, *, owner_settings=None, max_accounts=2,
-                          idle_seconds=900, workspace=None, jobs=None, artifacts=None, connectors=False):
+                          idle_seconds=900, workspace=None, jobs=None, artifacts=None, connectors=False, cloud=None):
     if not isinstance(verifier, PublicOAuthVerifier) or not isinstance(gate, SandboxTenantGate):
         raise TypeError("Dedicated public sandbox verifier and ledger are required.")
     verifier.settings.require_separate_from_owner(owner_settings)
@@ -85,6 +85,10 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
         from public_artifacts import NativeArtifactEngine
         if not isinstance(artifacts, NativeArtifactEngine) or artifacts.workspace is not workspace:
             raise ValueError("Artifacts must use the same explicit synthetic workspace.")
+    if cloud is not None:
+        from cloud_client import CloudSandboxClient
+        if not isinstance(cloud, CloudSandboxClient):
+            raise ValueError("Dedicated cloud sandbox client required.")
     runtime = PublicSandboxRuntime(gate, pool_factory, max_accounts=max_accounts,
                                    idle_seconds=idle_seconds)
 
@@ -274,6 +278,27 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
         async def connector_invoke(connector: str, tool: str, arguments: dict) -> dict:
             """Invoke one allowlisted local read operation with existing authorization and quota checks."""
             return await registry.invoke("connector_invoke", {"connector": connector, "tool": tool, "arguments": arguments})
+
+    if cloud is not None:
+        @mcp.tool()
+        async def cloud_ai_probe() -> dict:
+            """Run one metered fixed synthetic AI diagnostic. No user data is sent."""
+            return await cloud.invoke("cloud_ai_probe", {})
+
+        @mcp.tool()
+        async def cloud_browser_probe() -> dict:
+            """Render a fixed synthetic page in Browser Run. Return PNG metadata."""
+            return await cloud.invoke("cloud_browser_probe", {})
+
+        @mcp.tool()
+        async def cloud_workflow_start() -> dict:
+            """Start a metered two-step synthetic workflow, without external side effects."""
+            return await cloud.invoke("cloud_workflow_start", {})
+
+        @mcp.tool()
+        async def cloud_workflow_status(workflow_id: str) -> dict:
+            """Inspect an owned synthetic workflow under the same durable budget."""
+            return await cloud.invoke("cloud_workflow_status", {"workflow_id":workflow_id})
 
     inner = mcp.streamable_http_app()
     sdk_lifespan = inner.router.lifespan_context

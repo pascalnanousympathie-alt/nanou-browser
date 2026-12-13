@@ -1,0 +1,16 @@
+{
+  "name": "nanou-cloud-sandbox",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test handler.test.mjs",
+    "build": "cf build"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.0.2"
+  },
+  "devDependencies": {
+    "cf": "1.0.0",
+    "wrangler": "4.142.0"
+  }
+}

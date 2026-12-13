@@ -170,3 +170,12 @@ development inventory is 32 tools; external MCP connectivity remains
 unimplemented. The hosted Chromium job now includes an actual HTTP/MCP
 human-control and encrypted-profile roundtrip test in addition to the
 adapter-level test. Results require verification at the exact commit.
+
+## Zero-budget cloud candidate
+
+PUBLIC_CLOUD_GATEWAY.md documents the optional authenticated cloud gateway,
+PostgreSQL global/day/account budget, and four new synthetic probe tools.
+The fully composed development MCP inventory is 36 (32 existing plus
+four cloud probes); the owner and installed live preview are unchanged.
+Cloud provider access remains gated off in the checked-in configuration.
+No real public cloud execution worker or arbitrary coding is provided.

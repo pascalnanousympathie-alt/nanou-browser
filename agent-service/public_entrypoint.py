@@ -43,10 +43,19 @@ def create_app():
     except (KeyError, ValueError, TypeError):
         raise RuntimeError("Incomplete or invalid dedicated sandbox configuration.") from None
     try:
+        cloud = None
+        if os.environ.get("NANOU_PUBLIC_CLOUD_ENABLED") == "true":
+            from cloud_client import CloudSandboxClient
+            from psycopg.conninfo import conninfo_to_dict
+            db_config = conninfo_to_dict(dsn)
+            if db_config.get("dbname") != "nanou_browser_sandbox_cloud":
+                raise ValueError("Cloud gateway needs the same dedicated cloud ledger.")
+            cloud = CloudSandboxClient(os.environ["NANOU_PUBLIC_CLOUD_GATEWAY_ORIGIN"],
+                                       os.environ["NANOU_PUBLIC_CLOUD_GATEWAY_SECRET"])
         ledger = PostgresSandboxLedger(dsn, pro_price_mga=price)
         app, _, _ = create_public_mcp_app(
             PublicOAuthVerifier(settings), SandboxTenantGate(ledger),
-            lambda: PublicBrowserPool(origins), owner_settings=None,
+            lambda: PublicBrowserPool(origins), owner_settings=None, cloud=cloud,
         )
         return app
     except Exception:
