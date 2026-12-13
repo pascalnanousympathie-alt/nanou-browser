@@ -1,0 +1,121 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+
+import httpx
+import pytest
+
+from papi_sandbox_checkout import PapiSandboxCheckout
+from papi_sandbox_readback import PAPI_LINKS
+from test_commercial_store import A, B, NOW, QUOTE, TOKEN, ledger
+
+KEY = "synthetic-sandbox-api-key"
+CODE = "TEST1"
+LINK = "https://payment-form.papi.mg/TEST1/payments/aaa.bbb.ccc/mobile/MVOLA"
+
+
+def install_transport(monkeypatch, *, post=None, get=None, post_status=200):
+    calls = []
+    def handler(request):
+        assert request.headers["Token"] == KEY
+        calls.append(request.method)
+        if request.method == "POST":
+            assert str(request.url) == PAPI_LINKS.rstrip("/")
+            body = json.loads(request.content)
+            assert body["amount"] == QUOTE and body["currency"] == "MGA"
+            assert body["provider"] == "MVOLA"
+            assert "payerPhone" not in body and "notificationUrl" not in body
+            handler.reference = body["reference"]
+            data = {"amount": float(QUOTE), "currency": "MGA", "displayCurrency": "MGA",
+                    "paymentReference": handler.reference, "paymentLink": LINK,
+                    "notificationToken": TOKEN, **(post or {})}
+            status = post_status
+        else:
+            assert str(request.url) == PAPI_LINKS + handler.reference
+            data = {"isTestMode": True, "merchantPaymentReference": handler.reference,
+                    "notificationToken": TOKEN, "amount": float(QUOTE), "currency": "MGA",
+                    "paymentMethod": None, "linkStatus": "ACTIVE", "paymentStatus": None,
+                    "papiPaymentReference": None, **(get or {})}
+            status = 200
+        return httpx.Response(status, headers={"content-type": "application/json"},
+                              stream=httpx.ByteStream(json.dumps({"data": data}).encode()))
+    original = httpx.Client
+    def client(**kwargs):
+        assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
+        return original(transport=httpx.MockTransport(handler), **kwargs)
+    monkeypatch.setattr("httpx.Client", client)
+    return calls
+
+
+def checkout():
+    return PapiSandboxCheckout(KEY, shop_code=CODE, sandbox_shop_verified=True)
+
+
+def test_checkout_requires_verified_shop():
+    with pytest.raises(ValueError):
+        PapiSandboxCheckout(KEY, shop_code=CODE)
+    with pytest.raises(ValueError):
+        PapiSandboxCheckout(KEY, shop_code="../", sandbox_shop_verified=True)
+
+
+def test_verified_checkout_binds_then_rejects_second_post(ledger, monkeypatch):
+    calls = install_transport(monkeypatch)
+    c = checkout()
+    result = c.create(ledger, A, "checkout-123", "MVOLA", NOW)
+    assert result["payment_url"] == LINK and result["sandbox"] is True
+    assert "notificationToken" not in result
+    assert calls == ["POST", "GET"]
+    assert ledger.usage(A, NOW)["plan"] == "free"
+    assert ledger.usage(B, NOW)["plan"] == "free"
+    with pytest.raises(ValueError):
+        c.create(ledger, A, "checkout-123", "MVOLA", NOW)
+    assert calls == ["POST", "GET"]
+
+
+@pytest.mark.parametrize("post,get,expected", [
+    ({"paymentLink": "https://other.example/pay"}, {}, ["POST"]),
+    ({"paymentLink": LINK.replace("TEST1", "OTHER")}, {}, ["POST"]),
+    ({"amount": 25000.5}, {}, ["POST"]),
+    ({"currency": "USD"}, {}, ["POST"]),
+    ({}, {"isTestMode": False}, ["POST", "GET"]),
+    ({}, {"linkStatus": "PAID"}, ["POST", "GET"]),
+    ({}, {"notificationToken": "different-synthetic-token"}, ["POST", "GET"]),
+])
+def test_refuses_unverified_and_never_reissues(ledger, monkeypatch, post, get, expected):
+    calls = install_transport(monkeypatch, post=post, get=get)
+    c = checkout()
+    with pytest.raises(ValueError):
+        c.create(ledger, A, "checkout-123", "MVOLA", NOW)
+    with pytest.raises(ValueError):
+        c.create(ledger, A, "checkout-123", "MVOLA", NOW)
+    assert calls == expected
+    assert ledger.usage(A, NOW)["plan"] == "free"
+
+
+def test_ambiguous_provider_error_is_not_retried(ledger, monkeypatch):
+    calls = install_transport(monkeypatch, post_status=503)
+    c = checkout()
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            c.create(ledger, A, "checkout-123", "MVOLA", NOW)
+    assert calls == ["POST"]
+
+
+def test_rejects_card_before_provider_request(ledger, monkeypatch):
+    calls = install_transport(monkeypatch)
+    with pytest.raises(ValueError):
+        checkout().create(ledger, A, "checkout-123", "BRED", NOW)
+    assert not calls
+
+
+def test_claim_is_atomic_and_tenant_bound(ledger):
+    order = ledger.create_intent(A, "checkout-123", "MVOLA", NOW)
+    with pytest.raises(ValueError):
+        ledger.claim_sandbox_checkout(B, order["reference"], NOW)
+    def claim(_):
+        try:
+            ledger.claim_sandbox_checkout(A, order["reference"], NOW)
+            return True
+        except ValueError:
+            return False
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(claim, range(16))) == 1

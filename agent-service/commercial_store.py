@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS sandbox_orders (
     settled_at INTEGER,
     UNIQUE(account_id, request_key)
 );
+CREATE TABLE IF NOT EXISTS sandbox_checkout_attempts (
+    reference TEXT PRIMARY KEY REFERENCES sandbox_orders(reference),
+    claimed_at INTEGER NOT NULL
+);
 """
 
 
@@ -221,6 +225,25 @@ class SandboxLedger:
                        (reference, owner, request_key, provider, self.pro_price_mga, stamp))
             return {"reference": reference, "provider": provider, "amount_mga": self.pro_price_mga,
                     "currency": "MGA", "sandbox": True}
+
+    def claim_sandbox_checkout(self, owner: str, reference: str, now: datetime) -> dict:
+        """Reserve a single provider POST durably; ambiguous failures need read-back."""
+        owner = _account(owner)
+        stamp, _ = _time(now)
+        with self._transaction() as db:
+            order = db.execute(
+                "SELECT * FROM sandbox_orders WHERE reference=? AND account_id=?", (reference, owner)
+            ).fetchone()
+            if not order or order["notification_digest"] or order["settled_at"] is not None:
+                raise ValueError("Checkout unavailable.")
+            existing = db.execute(
+                "SELECT 1 FROM sandbox_checkout_attempts WHERE reference=?", (reference,)
+            ).fetchone()
+            if existing:
+                raise ValueError("Checkout already attempted; reconcile by read-back.")
+            db.execute("INSERT INTO sandbox_checkout_attempts VALUES (?,?)", (reference, stamp))
+            return {"reference": reference, "provider": order["provider"],
+                    "amount_mga": order["amount_mga"], "currency": "MGA", "sandbox": True}
 
     def bind_sandbox_readback(self, owner: str, reference: str, data: dict) -> None:
         """Internal: bind token only from independently authenticated Papi read-back."""
