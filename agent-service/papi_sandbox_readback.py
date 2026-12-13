@@ -89,3 +89,14 @@ class PapiSandboxReadback:
         result = {field: data[field] for field in FIELDS}
         result["amount"] = normalize_mga(result["amount"])
         return result
+
+    def reconcile(self, ledger, owner, reference, now):
+        """Operator-only recovery for a claimed and bound offline sandbox order.
+
+        No provider data supplied by the caller; always do the authenticated GET.
+        Never expose this method as a tool or HTTP route. A recovery does not
+        assert that Papi delivered a signed webhook or establish real entitlement.
+        """
+        return ledger._reconcile_authenticated_sandbox(
+            owner, reference, self(reference), now
+        )

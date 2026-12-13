@@ -23,3 +23,25 @@ Provider contract:
 https://docs.papi.mg/docs/api/payment-link/create-payment-link/
 https://docs.papi.mg/docs/api/get-payment-link-status/
 https://docs.papi.mg/docs/quickstart/
+
+
+## Local recovery and webhook QA
+
+The already-created test checkout can be recovered using an authenticated
+GET after the provider reports PAID/SUCCESS, as documented by Papi. Recovery
+requires the same owner, one-shot claim, bound notification token digest,
+currency, exact amount, provider and provider payment reference. It is
+operator-only, updates only the offline SQLite sandbox ledger and must never
+be exposed as an unauthenticated endpoint or be treated as real Pro access.
+Duplicate reconciliation and a later authentic callback share one atomic
+settlement. No fee is inferred from the read-back response.
+
+A separate, unmounted ASGI webhook factory verifies bounded raw bytes and
+exactly one signature header before provider GET and ledger settlement.
+Synthetic signed HTTP tests are not evidence of Papi webhook delivery.
+An independently reviewed HTTPS callback receiver, a dedicated signing
+secret and a new sandbox checkout with the callback URL remain required
+for external webhook delivery validation. Existing links without a callback
+URL are not silently recreated.
+
+Reference: https://docs.papi.mg/docs/api/payment-link/get-payment-link-status/

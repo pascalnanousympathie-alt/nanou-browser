@@ -296,19 +296,59 @@ class SandboxLedger:
                 or _digest(readback.get("notificationToken")) != order["notification_digest"]
             ):
                 raise ValueError("Sandbox settlement mismatch.")
-            owner = order["account_id"]
-            if order["settled_at"] is not None:
-                if order["payment_reference"] != payment_ref:
-                    raise ValueError("Settled checkout cannot change payment reference.")
-                return {"duplicate": True, **self._state(db, owner, stamp, month)}
-            other = db.execute("SELECT reference FROM sandbox_orders WHERE payment_reference=?", (payment_ref,)).fetchone()
-            if other:
-                raise ValueError("Payment reference already used.")
-            previous = db.execute("SELECT sandbox_pro_until FROM accounts WHERE account_id=?", (owner,)).fetchone()[0]
-            # Development convention: 30 days per verified sandbox purchase.
-            # A production recurring calendar contract requires separate approval.
-            expires = max(stamp, previous) + int(timedelta(days=30).total_seconds())
-            db.execute("UPDATE accounts SET sandbox_pro_until=? WHERE account_id=?", (expires, owner))
-            db.execute("UPDATE sandbox_orders SET payment_reference=?,settled_at=? WHERE reference=?",
-                       (payment_ref, stamp, reference))
-            return {"duplicate": False, **self._state(db, owner, stamp, month)}
+            return self._settle_order(db, order, payment_ref, stamp, month)
+
+    def _reconcile_authenticated_sandbox(self, owner, reference, readback, now):
+        """Offline sandbox recovery only, with trusted authenticated provider data.
+
+        Never dispatch this method from request arguments. The public callback
+        path must still verify the provider signature and all callback fields.
+        """
+        owner = _account(owner)
+        stamp, month = _time(now)
+        if not isinstance(readback, dict) or not isinstance(reference, str):
+            raise ValueError("Invalid sandbox read-back.")
+        payment_ref = readback.get("papiPaymentReference")
+        if not isinstance(payment_ref, str) or not _REQUEST.fullmatch(payment_ref):
+            raise ValueError("Invalid payment reference.")
+        with self._transaction() as db:
+            order = db.execute(
+                "SELECT * FROM sandbox_orders WHERE reference=? AND account_id=?",
+                (reference, owner),
+            ).fetchone()
+            claim = db.execute(
+                "SELECT 1 FROM sandbox_checkout_attempts WHERE reference=?", (reference,)
+            ).fetchone()
+            if not order or not claim or not order["notification_digest"]:
+                raise ValueError("Unknown or unbound sandbox checkout.")
+            if (readback.get("isTestMode") is not True
+                    or readback.get("merchantPaymentReference") != reference
+                    or readback.get("linkStatus") != "PAID"
+                    or readback.get("paymentStatus") != "SUCCESS"
+                    or readback.get("currency") != "MGA"
+                    or readback.get("paymentMethod") != order["provider"]
+                    or type(readback.get("amount")) is not int
+                    or readback["amount"] != order["amount_mga"]
+                    or _digest(readback.get("notificationToken")) != order["notification_digest"]):
+                raise ValueError("Sandbox read-back settlement mismatch.")
+            return self._settle_order(db, order, payment_ref, stamp, month)
+
+    def _settle_order(self, db, order, payment_ref, stamp, month):
+        """Shared atomic idempotent finalization after independent verification."""
+        reference = order["reference"]
+        owner = order["account_id"]
+        if order["settled_at"] is not None:
+            if order["payment_reference"] != payment_ref:
+                raise ValueError("Settled checkout cannot change payment reference.")
+            return {"duplicate": True, **self._state(db, owner, stamp, month)}
+        other = db.execute("SELECT reference FROM sandbox_orders WHERE payment_reference=?", (payment_ref,)).fetchone()
+        if other:
+            raise ValueError("Payment reference already used.")
+        previous = db.execute("SELECT sandbox_pro_until FROM accounts WHERE account_id=?", (owner,)).fetchone()[0]
+        # Development convention: 30 days per verified sandbox purchase.
+        # A production recurring calendar contract requires separate approval.
+        expires = max(stamp, previous) + int(timedelta(days=30).total_seconds())
+        db.execute("UPDATE accounts SET sandbox_pro_until=? WHERE account_id=?", (expires, owner))
+        db.execute("UPDATE sandbox_orders SET payment_reference=?,settled_at=? WHERE reference=?",
+                   (payment_ref, stamp, reference))
+        return {"duplicate": False, **self._state(db, owner, stamp, month)}
