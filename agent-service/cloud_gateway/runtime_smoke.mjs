@@ -1,6 +1,17 @@
 // One private, operator-triggered synthetic smoke, never a public MCP tool.
 import {signedHeaders,workflowId} from "./handler.mjs";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// The provider's REST instances API stores params as a JSON string;
+// the binding API may deliver an object. Accept only this exact fixture.
+export function isFixedSmokePayload(payload){
+  if(typeof payload==="string"){
+    if(payload!=='{"version":1}')return false;
+    payload=JSON.parse(payload);
+  }
+  return payload!==null&&typeof payload==="object"&&!Array.isArray(payload)&&
+    Object.keys(payload).length===1&&Object.hasOwn(payload,"version")&&payload.version===1;
+}
+
 async function digest(s){
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,"0")).join("");
 }

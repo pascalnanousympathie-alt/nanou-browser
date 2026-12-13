@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {dedicatedDsn,gatewayBindings} from "./runtime_config.mjs";
 import {createHandler} from "./handler.mjs";
-import {runGatewaySmoke} from "./runtime_smoke.mjs";
+import {runGatewaySmoke,isFixedSmokePayload} from "./runtime_smoke.mjs";
 const base="postgresql://nanou_cloud_gateway_runtime:fixture@ep-example.neon.tech/nanou_browser_sandbox_cloud?sslmode=require";
 test("only the intended API-managed runtime or publisher TLS DSN",()=>{
   assert.equal(dedicatedDsn(base,"nanou_cloud_gateway_runtime"),base);
@@ -37,4 +37,12 @@ test("private smoke exercises bad auth, valid AI, replay and fixed workflow",asy
   assert.equal(retry.ai_status,409);
   assert.deepEqual(calls,["ai","workflow"]);
   await assert.rejects(runGatewaySmoke({...args,bindings:{...bindings,NANOU_FREE_PLAN_VERIFIED:"false"}}));
+});
+
+test("REST string payload and native binding payload have the same fixed contract",()=>{
+  assert.equal(isFixedSmokePayload('{"version":1}'),true);
+  assert.equal(isFixedSmokePayload({version:1}),true);
+  for(const value of [undefined,null,[],{},1,'1','{"version":2}','{"version":1,"other":true}',{version:1,other:true},'{"version":1,"version":1}']){
+    assert.equal(isFixedSmokePayload(value),false);
+  }
 });

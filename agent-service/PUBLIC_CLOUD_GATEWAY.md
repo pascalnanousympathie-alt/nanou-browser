@@ -185,3 +185,10 @@ cannot spend the same reservation twice. Enable it only for a verified
 isolated smoke, then close its flags again. No user credentials, URLs
 or user data are accepted. A successful internal smoke is not a public
 MCP OAuth end-to-end test.
+
+Runtime smoke observation: the Cloudflare REST instance API stores
+params as a JSON string. The private smoke now accepts only the exact
+string {"version":1} or the equivalent one-field object; it rejects
+all other inputs. The smoke flag check and payload check report distinct,
+sanitized errors. A failed smoke must restore the closed version and
+must never be retried without checking actual provider/ledger evidence.
