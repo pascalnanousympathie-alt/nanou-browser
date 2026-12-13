@@ -1,0 +1,50 @@
+# Private MCP connection continuity (candidate)
+
+## Verified baseline, 2026-12-13
+
+- Existing owner service uses bearer authentication; the OAuth Interactive
+  Preview is a separate Render service. Both remain private and auto-deploy off.
+- Preview protected resource metadata: HTTP 200, exact /mcp audience,
+  advertised API permission nanou:mcp. Auth0 discovery: HTTP 200, advertises
+  refresh_token grant and offline_access scope. Unauthenticated MCP: HTTP 401
+  with resource metadata challenge. These probes do not prove the actual
+  client/API refresh grant is enabled or a refresh token was issued.
+- Existing access-token validator requires valid signature, issuer, audience,
+  client, owner, scope, and expiry with at most 3600 seconds lifetime. Do not
+  weaken it. Browser session idle cleanup is independent (30 minutes).
+- Render Free can sleep after 15 minutes of inactivity. An HTTP timeout or
+  browser session expiry is not proof of OAuth expiry.
+- The authenticated Auth0 dashboard is not available (login required);
+  provider/client configuration and the observed ChatGPT reconnect cause
+  remain unverified. Never access or log tokens to diagnose this.
+
+## Opt-in renewal negotiation
+
+This candidate introduces NANOU_OAUTH_REQUEST_OFFLINE_ACCESS=true.
+It is OFF by default. With the flag, resource metadata and the challenge
+advertise nanou:mcp plus offline_access. offline_access never grants tool
+access by itself. The access-token expiry, all existing identity checks,
+and the owner's API bearer boundary remain unchanged.
+
+Before enabling: inspect the exact dedicated Auth0 API's Allow Offline Access
+and the exact registered ChatGPT client's authorization-code / refresh-token
+grants; verify bounded, rotating refresh tokens and revocation are supported
+without tenant-wide changes. Preserve the existing client identity. Do not
+grant broader API permissions or disable expiry. Keep credentials in Auth0
+and ChatGPT's secure connection store. Obtain any new consent through the
+official linking UI, then test a real refresh after access-token expiry,
+including wrong-owner rejection and stable resource identity. ChatGPT as the
+OAuth client owns refresh storage and exchange; the resource server cannot
+guarantee host-side renewal by metadata alone.
+
+No live service, Auth0 tenant, plugin permissions, payment receiver or
+public launch is changed by this candidate. Verify CI before authorizing
+the exact private preview deployment. Restore default configuration if
+provider grant or reauthorization fails. Do not keep Render awake using
+artificial traffic or spend money without approval.
+
+References:
+- https://developers.openai.com/plugins/build/auth
+- https://auth0.com/blog/secure-and-deploy-remote-mcp-servers-with-auth0-and-cloudflare/
+- https://render.com/docs/free
+- https://help.openai.com/en/articles/20001280-using-cloud-browser-in-chatgpt
