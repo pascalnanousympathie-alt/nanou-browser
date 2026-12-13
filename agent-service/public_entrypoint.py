@@ -58,6 +58,7 @@ def create_app():
             PublicOAuthVerifier(settings, quota_ledger=ledger if settings.quota_admin_claim else None),
             SandboxTenantGate(ledger),
             lambda: PublicBrowserPool(origins), owner_settings=None, cloud=cloud,
+            generalist=os.environ.get("NANOU_PUBLIC_GENERALIST_ENABLED") == "true",
         )
         return app
     except Exception:

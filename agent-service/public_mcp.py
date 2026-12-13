@@ -69,7 +69,7 @@ class PublicMcpGuard:
 
 def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate,
                           pool_factory, *, owner_settings=None, max_accounts=2,
-                          idle_seconds=900, workspace=None, jobs=None, artifacts=None, connectors=False, cloud=None):
+                          idle_seconds=900, workspace=None, jobs=None, artifacts=None, connectors=False, cloud=None, generalist=False):
     if not isinstance(verifier, PublicOAuthVerifier) or not isinstance(gate, SandboxTenantGate):
         raise TypeError("Dedicated public sandbox verifier and ledger are required.")
     verifier.settings.require_separate_from_owner(owner_settings)
@@ -98,6 +98,13 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
     if connectors:
         from public_connectors import LocalConnectorRegistry
         registry = LocalConnectorRegistry(runtime, workspace=workspace, jobs=jobs)
+
+    if type(generalist) is not bool:
+        raise ValueError("Generalist mission engine requires explicit boolean opt-in.")
+    missions = None
+    if generalist:
+        from generalist_missions import MissionEngine
+        missions = MissionEngine(runtime, workspace=workspace, jobs=jobs, artifacts=artifacts, cloud=cloud)
 
     p = urlsplit(verifier.settings.resource)
     mcp = FastMCP(
@@ -299,6 +306,22 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
         async def cloud_workflow_status(workflow_id: str) -> dict:
             """Inspect an owned synthetic workflow under the same durable budget."""
             return await cloud.invoke("cloud_workflow_status", {"workflow_id":workflow_id})
+
+    if missions is not None:
+        @mcp.tool()
+        async def mission_capabilities() -> dict:
+            """Discover actual registered project-neutral mission operations and evidence fields."""
+            return missions.capabilities()
+
+        @mcp.tool()
+        async def mission_run(goal: str, request_id: str, steps: list[dict]) -> dict:
+            """Execute a caller-planned mission. Each step has id, tool, arguments, depends_on, expect. Dependencies refer to earlier steps. Use a fresh UUID for a new plan; a repeated ID never replays actions during journal retention. Existing grants and quotas apply."""
+            return await missions.run(goal, request_id, steps)
+
+        @mcp.tool()
+        async def mission_status(mission_id: str) -> dict:
+            """Read your own durable mission evidence, without replaying or returning raw content."""
+            return await missions.status(mission_id)
 
     inner = mcp.streamable_http_app()
     sdk_lifespan = inner.router.lifespan_context

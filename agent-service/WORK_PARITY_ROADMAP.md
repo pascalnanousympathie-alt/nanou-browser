@@ -179,3 +179,7 @@ The fully composed development MCP inventory is 36 (32 existing plus
 four cloud probes); the owner and installed live preview are unchanged.
 Cloud provider access remains gated off in the checked-in configuration.
 No real public cloud execution worker or arbitrary coding is provided.
+
+## Project-neutral mission composition
+
+PUBLIC_GENERALIST.md specifies three optional mission tools for capability discovery, ordered dependency execution, typed evidence and durable no-replay status. No project-name registry or hard-coded business workflow. This is caller-planned composition of existing authorized modules, not a new autonomous model or arbitrary shell. The fully composed source candidate gains three tools; installed preview and production are unchanged.
