@@ -152,3 +152,11 @@ fully composed development sandbox registers 28 tools (8 browser,
 sandbox and hosted owner preview remain unchanged. Real format
 round-trip tests were executed separately from synthetic MCP
 authorization/ledger tests. No cloud execution or public deployment.
+
+## Standard GitHub-hosted Linux development gate
+
+See HOSTED_CI.md. The new Ubuntu workflow is intended to validate full
+PostgreSQL/native-artifact regression, real sandbox-enabled Chromium with
+synthetic page fixtures, and a local owner Docker build. It does not
+replace the self-hosted workflow, deploy a service or provision a public
+execution worker. Actual GitHub Actions job results are required as evidence.
