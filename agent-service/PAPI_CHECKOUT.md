@@ -91,3 +91,17 @@ Papi automatically sends notifications once; on failure, use its official
 dashboard resend and/or authenticated GET rather than creating another payment.
 A real signed external receipt, secure credential provisioning, stable
 service creation and independent security review remain mandatory.
+
+## Dedicated hosting image
+
+Build `Dockerfile.papi-webhook` only; the image excludes Chromium and the
+owner app. The non-root host factory requires an explicit mode:
+`NANOU_PAPI_WEBHOOK_HOST_MODE=disabled` for initial provisioning (all
+non-health HTTP routes return 503, no provider or database access), or
+`active` after the dedicated credentials and database are securely
+configured. An active startup with invalid config fails closed.
+`GET /healthz` distinguishes the two modes without returning secrets.
+Use a separate Free service for bounded QA, auto-deploy off, no keepalive
+scheduler or paid fallback. The hosted image and synthetic tests do not
+prove an external callback. Do not activate or create another checkout
+until the actual service configuration and signed-path gates pass.

@@ -1,0 +1,14 @@
+FROM python:3.13-slim-bookworm
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt
+WORKDIR /app
+COPY agent-service/requirements-papi-webhook.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && pip check && test -s "$PGSSLROOTCERT" \
+    && groupadd --gid 10001 nanouqa && useradd --uid 10001 --gid 10001 --no-create-home nanouqa
+COPY agent-service/papi_webhook_host.py agent-service/papi_webhook_entrypoint.py agent-service/papi_sandbox_webhook.py agent-service/papi_sandbox_readback.py agent-service/papi_sandbox_signature.py agent-service/commercial_store.py agent-service/postgres_sandbox.py /app/
+COPY agent-service/sandbox_migrations/ /app/sandbox_migrations/
+USER 10001:10001
+EXPOSE 8080
+CMD ["sh","-c","exec uvicorn papi_webhook_host:create_app --factory --host 0.0.0.0 --port ${PORT:-8080} --http h11 --ws none --no-access-log --no-server-header --no-proxy-headers --limit-concurrency 8 --timeout-keep-alive 2"]

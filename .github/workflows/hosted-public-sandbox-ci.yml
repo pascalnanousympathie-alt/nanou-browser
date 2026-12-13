@@ -7,6 +7,7 @@ on:
       - "agent-service/**"
       - "Dockerfile"
       - "Dockerfile.public-sandbox"
+      - "Dockerfile.papi-webhook"
       - ".github/workflows/hosted-public-sandbox-ci.yml"
 
 permissions:
@@ -121,6 +122,13 @@ jobs:
           git archive HEAD | docker build -f Dockerfile.public-sandbox --tag nanou-public-ci:local -
           docker run --rm --network none --entrypoint python nanou-public-ci:local -c 'import os; import public_entrypoint; assert os.geteuid() != 0; print("Public candidate imports as non-root")'
           docker run --rm --network none --entrypoint python nanou-public-ci:local -c 'import public_entrypoint; exec("try:\n public_entrypoint.create_app()\nexcept RuntimeError as e:\n assert str(e)==\"Explicit public-sandbox-only configuration required.\"\nelse:\n raise AssertionError(\"Unconfigured public startup must fail closed\")")'
+
+      - name: Build dedicated non-root Papi sandbox receiver
+        run: |
+          set -euo pipefail
+          git archive HEAD | docker build -f Dockerfile.papi-webhook --tag nanou-papi-ci:local -
+          docker run --rm --network none --entrypoint python -e NANOU_PAPI_WEBHOOK_HOST_MODE=disabled nanou-papi-ci:local -c 'import os; import papi_webhook_host; assert os.geteuid() == 10001; assert callable(papi_webhook_host.create_app()); print("Disabled receiver imports as non-root")'
+          docker run --rm --network none --entrypoint python -e NANOU_PAPI_WEBHOOK_HOST_MODE=active nanou-papi-ci:local -c 'import papi_webhook_host; exec("try:\\n papi_webhook_host.create_app()\\nexcept RuntimeError:\\n pass\\nelse:\\n raise AssertionError(\\"Missing credentials must fail closed\\")")'
 
       - name: Run bounded isolated Linux execution fixture
         shell: bash
