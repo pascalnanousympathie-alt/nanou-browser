@@ -128,7 +128,15 @@ jobs:
           set -euo pipefail
           git archive HEAD | docker build -f Dockerfile.papi-webhook --tag nanou-papi-ci:local -
           docker run --rm --network none --entrypoint python -e NANOU_PAPI_WEBHOOK_HOST_MODE=disabled nanou-papi-ci:local -c 'import os; import papi_webhook_host; assert os.geteuid() == 10001; assert callable(papi_webhook_host.create_app()); print("Disabled receiver imports as non-root")'
-          docker run --rm --network none --entrypoint python -e NANOU_PAPI_WEBHOOK_HOST_MODE=active nanou-papi-ci:local -c 'import papi_webhook_host; exec("try:\\n papi_webhook_host.create_app()\\nexcept RuntimeError:\\n pass\\nelse:\\n raise AssertionError(\\"Missing credentials must fail closed\\")")'
+          docker run --rm -i --network none --entrypoint python -e NANOU_PAPI_WEBHOOK_HOST_MODE=active nanou-papi-ci:local - <<'PY'
+          import papi_webhook_host
+          try:
+              papi_webhook_host.create_app()
+          except RuntimeError as exc:
+              assert str(exc) == "Dedicated Papi sandbox configuration required."
+          else:
+              raise AssertionError("Missing credentials must fail closed")
+          PY
 
       - name: Run bounded isolated Linux execution fixture
         shell: bash
