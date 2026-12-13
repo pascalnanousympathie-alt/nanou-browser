@@ -32,3 +32,30 @@ multi-user architecture require further design and validation.
 Validation: targeted synthetic tests plus the actual private MCP/Chromium
 CI integration, full regression, panel and image packaging gates. Only
 mark PASS from the exact commit's actual completed jobs.
+
+## Dedicated durable mode (candidate)
+
+The original volatile mode remains the default and is not silently selected
+when durable configuration is invalid. For encrypted PostgreSQL mode the
+operator must explicitly set NANOU_PRIVATE_WORKSPACE_ENABLED=true,
+NANOU_PRIVATE_WORKSPACE_STORAGE=postgres, a separate
+NANOU_PRIVATE_WORKSPACE_DATABASE_URL (database nanou_browser_private_workspace,
+role nanou_workspace_runtime, sslmode=verify-full), and a separately generated
+32-byte random key encoded as canonical URL-safe base64 in
+NANOU_PRIVATE_WORKSPACE_ENCRYPTION_KEY. Never reuse the Papi, public sandbox
+or run-history database, role or encryption key. No credentials in source.
+
+Apply private_migrations/001_workspace.sql once as a distinct schema owner.
+The runtime can only SELECT and UPDATE(sealed), not create or delete schema
+objects or mutate the singleton id. The whole bounded logical workspace
+snapshot (including paths and metadata) is authenticated-encrypted using
+AES-256-GCM with a fresh nonce for each write. Row lock plus exact revisions
+serializes concurrent mutations across processes. An invalid key, corrupt
+snapshot, missing migration, invalid role or unavailable database fails closed.
+MCP calls offload blocking database work from the event loop. The key must be
+backed up securely outside the DB and managed by the owner; no rotation API.
+The independent CI uses an ephemeral local PostgreSQL cluster for storage,
+role and concurrency tests, not as proof of hosted TLS or long-term backup.
+Hosted database provisioning, key custody, restoration drills, actual
+private deployment and connector validation remain separate gates. No new
+cloud resource or live credential has been created by this commit.

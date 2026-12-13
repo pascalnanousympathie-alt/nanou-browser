@@ -2,7 +2,8 @@
 
 Logical paths only; no host file access, shell, binary import, upload, or
 billing database. Disabled unless the operator explicitly opts in. Volatile:
-restart loses data. Do not use for credentials or confidential files.
+restart loses data in default mode. An opt-in dedicated encrypted PostgreSQL
+backend is available. Do not use for credentials or confidential files.
 The validation rules are adapted from public_workspace.py at 5b50330.
 """
 from __future__ import annotations
@@ -189,6 +190,16 @@ class PrivateWorkspace:
             return {"error": "Invalid workspace operation or arguments."}
         try:
             with self._lock:
+                mode = os.environ.get("NANOU_PRIVATE_WORKSPACE_STORAGE", "volatile")
+                if mode == "postgres":
+                    # Import lazily: the dedicated backend reuses the same
+                    # bounded logical-path and revision rules.
+                    from private_workspace_store import PostgresWorkspaceStore
+                    return PostgresWorkspaceStore.from_environment().invoke(name, arguments)
+                if mode != "volatile" or any(os.environ.get(k) for k in (
+                    "NANOU_PRIVATE_WORKSPACE_DATABASE_URL", "NANOU_PRIVATE_WORKSPACE_ENCRYPTION_KEY"
+                )):
+                    return {"error": "Invalid private workspace storage configuration."}
                 return self._operate(name, arguments)
         except (ValueError, TypeError, UnicodeError):
             return {"error": "Workspace rejected the operation. Check path, text, revision or limits."}
