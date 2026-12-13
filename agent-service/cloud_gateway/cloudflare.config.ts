@@ -10,6 +10,8 @@ export default defineConfig({
     placement: { mode: "targeted", region: "aws:us-west-2" },
     env: {
       NANOU_FREE_PLAN_VERIFIED: bindings.text("false"),
+      NANOU_CF_ACCOUNT_TAG: bindings.text(""),
+      NANOU_BROWSER_PROBE_ENABLED: bindings.text("false"),
       NANOU_GATEWAY_SECRET: bindings.secret(),
       NANOU_PUBLIC_DATABASE_URL: bindings.secret(),
       AI: bindings.ai(),

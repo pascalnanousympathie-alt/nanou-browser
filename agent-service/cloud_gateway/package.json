@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test handler.test.mjs",
+    "test": "node --test handler.test.mjs budget_preflight.test.mjs",
     "build": "cf build"
   },
   "dependencies": {

@@ -61,11 +61,13 @@ export function createHandler({reserve,execute,now=()=>Math.floor(Date.now()/100
           (typeof payload.target!=="string"||!UUID.test(payload.target)):payload.target!==null))
         throw Error("schema");
     }catch{return json({error:"Invalid or expired request."},400);}
+    if(payload.operation==="browser"&&env.NANOU_BROWSER_PROBE_ENABLED!=="true")
+      return json({error:"Browser probe disabled."},503);
     let admission;
     try{admission=await reserve(env,payload);}catch{return json({error:"Quota store unavailable."},503);}
     if(admission!=="reserved"){
       const status=admission==="duplicate"?409:admission==="quota"?429:admission==="unavailable"?404:503;
-      return json({error:status===429?"Daily or monthly quota reached.":"Operation unavailable."},status);
+      return json({error:status===429?"Daily or monthly quota reached.":admission==="budget_unverified"?"Budget evidence expired or unavailable.":"Operation unavailable."},status);
     }
     // Reservation committed before provider call. No automatic retry/refund.
     try{

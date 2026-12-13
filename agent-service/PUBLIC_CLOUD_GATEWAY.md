@@ -49,12 +49,12 @@ review are remaining gates.
 ## Deployment prerequisites
 
 Use the dedicated Neon Free project/database nanou_browser_sandbox_cloud,
-not owner preview data. Apply 001, then 002. For 002, execute the entire SQL
+not owner preview data. Apply 001, then 002 and 003. For 002 and 003, execute the entire SQL
 file in a transaction; do not split the PL/pgSQL function at semicolons.
 Use a separate login named nanou_cloud_gateway. Grant only USAGE on
-nanou_browser_sandbox and EXECUTE on reserve_cloud_attempt(TEXT,UUID,TEXT,UUID);
+nanou_browser_sandbox and EXECUTE on reserve_cloud_budgeted_attempt(TEXT,TEXT,UUID,TEXT,UUID);
 do not grant table reads/writes, schema CREATE, membership in admin roles
-or the database owner password. The function uses SECURITY DEFINER with a
+or the database owner password. The reservation wrapper uses SECURITY DEFINER with a
 fixed trusted search_path and is explicitly revoked from PUBLIC.
 Review the dedicated role's effective privileges before binding its TLS
 connection string to the Worker. Never commit DSNs or signing keys.
@@ -82,3 +82,42 @@ References:
 - https://developers.cloudflare.com/browser-run/quick-actions/
 - https://developers.cloudflare.com/workflows/reference/pricing/
 - https://developers.cloudflare.com/cf/projects/
+
+## Account-wide budget guard (migration 003)
+
+The public Account Entitlements endpoint is an Account Read API. A successful
+empty result is NOT proof of Workers Free; a standard account type is not a
+plan either. A dashboard/entitlement report from a separate authorized
+session can supply manual evidence, but record the exact account, timestamp,
+source and explicit resolved Free tier. Do not invent or use an undocumented
+dashboard endpoint. Billing Read is not needed if a supported plan proof is
+available by another authorized route.
+
+Cloudflare GraphQL Analytics can read the daily account totals using the fixed
+query in cloud_gateway/budget_preflight.mjs with Analytics Read. Use the
+existing trusted control-plane connector, not a Cloudflare account token
+in the Worker. Empty successful aggregates mean zero observed samples,
+not guaranteed zero usage. Reject partial/missing/failed responses.
+A trusted control-plane writer validates the exact account and UTC day using
+createSnapshot, then inserts or updates the singleton cloud_budget_snapshot
+record under the common ledger advisory lock. The gateway cannot read or
+write this table directly. The privileged writer must not renew stale or
+unverified plan evidence. No record is created by migration.
+
+The runtime uses only reserve_cloud_budgeted_attempt. Migration 003 revokes
+the old function grant from the dedicated gateway role, if present, and
+grants the new wrapper. It fails closed if plan evidence exceeds 24h or
+analytics exceeds 15 minutes, the UTC day changes, or account IDs differ.
+Worker request threshold 80,000/day, AI threshold 8,000 observed neurons/day,
+and browser threshold 480,000 observed ms/day leave headroom in the shared
+account; these are conservative application thresholds, not billing
+guarantees. The local atomic daily and monthly caps still apply. Browser
+probes are independently disabled by default. No paid fallback. Configure
+the exact account tag in NANOU_CF_ACCOUNT_TAG only in the dedicated Worker.
+Keep NANOU_FREE_PLAN_VERIFIED=false until a valid isolated smoke release.
+
+Remaining deployment gates: a verified plan evidence source with automatic
+refresh via an authorized control plane (or a time-limited manual smoke
+lease); secure credential provisioning for the NOLOGIN Neon gateway role;
+real native binding smoke; live public OAuth/MCP. Analytics may lag; the
+platform's actual Free entitlement is the primary cost protection.

@@ -69,3 +69,16 @@ test("browser uses one-shot native binding; validates bounded PNG and no URL",as
   provider.quickAction=async()=>new Response(new Uint8Array(512*1024+1),{headers:{"Content-Type":"image/png"}});
   await assert.rejects(executeProbe({BROWSER:provider},args("browser")));
 });
+
+test("browser is disabled before reservation and budget evidence is fail closed",async()=>{
+  let calls=0;
+  const f=createHandler({reserve:()=>{calls++;return "budget_unverified";},execute:()=>assert.fail(),now:()=>now});
+  assert.equal((await f(await request(args("browser")),env)).status,503);
+  assert.equal(calls,0);
+  const response=await f(await request(args()),env);
+  assert.equal(response.status,503);
+  assert.match((await response.json()).error,/Budget evidence/);
+  assert.equal(calls,1);
+  assert.equal((await f(await request(args("browser")),{...env,NANOU_BROWSER_PROBE_ENABLED:"true"})).status,503);
+  assert.equal(calls,2);
+});

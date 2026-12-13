@@ -57,7 +57,7 @@ jobs:
           started=yes
           "$pg_bin/createdb" -h "$base/socket" -p 54571 -U nanou_sandbox_test nanou_browser_sandbox_test
           export NANOU_TEST_POSTGRES_DSN="host=$base/socket port=54571 user=nanou_sandbox_test dbname=nanou_browser_sandbox_test"
-          python -m pytest -q --tb=short -p no:cacheprovider --junitxml="$RUNNER_TEMP/nanou-regression.xml" agent-service/tests agent-service/ci/test_hosted_artifacts.py agent-service/ci/test_cloud_budget.py
+          python -m pytest -q --tb=short -p no:cacheprovider --junitxml="$RUNNER_TEMP/nanou-regression.xml" agent-service/tests agent-service/ci/test_hosted_artifacts.py agent-service/ci/test_cloud_budget.py agent-service/ci/test_cloud_budget_snapshot.py
           python - "$RUNNER_TEMP/nanou-regression.xml" <<'PY'
           import sys
           import xml.etree.ElementTree as ET
@@ -70,7 +70,7 @@ jobs:
       - name: JavaScript panel regression
         run: node --test agent-service/tests/browser_ui.test.cjs
       - name: Cloud gateway regression
-        run: node --test agent-service/cloud_gateway/handler.test.mjs
+        run: node --test agent-service/cloud_gateway/handler.test.mjs agent-service/cloud_gateway/budget_preflight.test.mjs
 
 
   chromium:
