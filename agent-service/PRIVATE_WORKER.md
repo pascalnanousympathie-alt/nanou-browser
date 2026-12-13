@@ -17,9 +17,10 @@ mount, container name, environment, URL or remote Docker host. The
 container is disposable and non-root, with no network, host mounts,
 Docker socket, forwarded environment or published ports. Read-only root,
 no capabilities, no-new-privileges, default seccomp, bounded tmpfs,
-RAM, CPU, PIDs, wall time and output. Output-limit and timeout cleanup
-targets only the runner's unique generated container name. Cleanup
-failure is not reported as success.
+RAM, CPU, PIDs, wall time and output. All exit paths use explicit removal of the runner's unique generated
+container name, followed by a successful exact-name daemon listing proving
+absence. Do not combine automatic removal and forced removal: CI exposed
+a cleanup race during output overflow. Cleanup failure is not success.
 
 The fixed synthetic isolation fixture comes from the previously validated
 development branch. Actual CI runs it through the new runner, then verifies

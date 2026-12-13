@@ -31,7 +31,7 @@ def command(image, name):
         raise ValueError("Exact locally built image ID required.")
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise ValueError("Invalid private worker container name.")
-    return [*DOCKER, "run", "--rm", "-i", "--name", name, "--pull", "never",
+    return [*DOCKER, "run", "-i", "--name", name, "--pull", "never",
             "--network", "none", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--pids-limit", "32",
             "--memory", "128m", "--memory-swap", "128m", "--cpus", "0.5",
@@ -41,13 +41,28 @@ def command(image, name):
 
 
 def _cleanup(name, env):
-    # Only our randomly generated container name; no broad Docker mutation.
-    try:
-        removed = subprocess.run([*DOCKER, "rm", "-f", name], env=env,
-                                 capture_output=True, timeout=8, check=False)
-        return removed.returncode == 0 or b"No such container" in removed.stderr
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    # Explicit removal is the only cleanup mechanism. Query the daemon
+    # after removal, not just its exit code or human-readable error.
+    deadline = time.monotonic() + 8
+    for _ in range(3):
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            subprocess.run([*DOCKER, "rm", "-f", name], env=env,
+                           capture_output=True, timeout=min(3, remaining), check=False)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            listed = subprocess.run(
+                [*DOCKER, "ps", "-a", "--filter", "name=^/" + name + "$", "--format", "{{.Names}}"],
+                env=env, capture_output=True, timeout=min(3, remaining), check=False)
+            if listed.returncode == 0 and listed.stdout.strip() == b"":
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(0.1)
+    return False
 
 
 def execute(image, source, timeout=10):

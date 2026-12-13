@@ -13,7 +13,7 @@ def test_fixed_isolation_and_no_host_mount():
                         ("--user", "10001:10001"), ("--memory", "128m"),
                         ("--pids-limit", "32"), ("--pull", "never")):
         assert args[args.index(flag)+1] == value
-    assert "--read-only" in args and "--rm" in args
+    assert "--read-only" in args and "--rm" not in args
     for dangerous in ("--privileged", "--volume", "-v", "--mount", "--env-file", "-e", "--publish"):
         assert dangerous not in args
 
@@ -33,3 +33,23 @@ def test_reject_bad_name_source_and_time():
     for timeout in (False, 0, 21):
         with pytest.raises(ValueError):
             execute(ID, b"print(1)", timeout)
+
+def test_cleanup_requires_daemon_confirmation(monkeypatch):
+    import private_worker as worker
+    from types import SimpleNamespace
+    responses = iter([
+        SimpleNamespace(returncode=1, stdout=b"", stderr=b"removal in progress"),
+        SimpleNamespace(returncode=0, stdout=(NAME+"\\n").encode(), stderr=b""),
+        SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+        SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+    ])
+    monkeypatch.setattr(worker.subprocess, "run", lambda *args, **kwargs: next(responses))
+    assert worker._cleanup(NAME, {})
+
+
+def test_cleanup_cannot_report_success_on_daemon_error(monkeypatch):
+    import private_worker as worker
+    from types import SimpleNamespace
+    monkeypatch.setattr(worker.subprocess, "run", lambda *args, **kwargs:
+        SimpleNamespace(returncode=1, stdout=b"", stderr=b"daemon unavailable"))
+    assert not worker._cleanup(NAME, {})
