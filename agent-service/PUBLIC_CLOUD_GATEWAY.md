@@ -236,3 +236,39 @@ the existing private reservation function; do not grant it directly to
 the gateway. No runtime role may edit the private allowlist. Public OAuth
 and the signed email claim must be configured and verified before any
 real administrator can acquire a lease.
+
+## Isolated identity-provider and image release candidate
+
+The versioned Auth0 Post Login Action is `auth0/public_post_login.cjs`.
+Configure its four exact values in the dedicated sandbox tenant:
+NANOU_PUBLIC_TENANT_ID, NANOU_PUBLIC_CLIENT_ID, NANOU_PUBLIC_RESOURCE
+and NANOU_PUBLIC_GOOGLE_CONNECTION_ID. The resource is the exact HTTPS
+/mcp audience. Do not install this action into the existing owner tenant.
+It emits user_access only for the isolated tenant/client/resource and OIDC
+authorization-code transaction. It emits verified_google_email only for a
+single verified Google primary identity and the selected connection.
+Neither linked identities nor metadata can grant quota exemption. The
+initial release requires a new authorization-code login when its short
+access token expires; refresh-token and other grant types are deliberately
+not enabled until separately validated. No real emails or OAuth credentials
+are in source. Deploy and attach the Action only after the isolated
+tenant/client/API and Google connection have been independently verified.
+The operator must complete real user login/consent; never simulate it.
+
+Dockerfile.public-sandbox packages the separate public entrypoint as non-root;
+CI checks import and closed startup without network or credentials. It is a
+build candidate, not proof that a hosting provider permits Chromium's sandbox
+or that real OAuth and provider traffic work. Do not replace the owner image.
+The minimal entrypoint currently registers eight browser tools and, when
+explicitly configured, four cloud probe tools; the other composed development
+tools are not automatically deployed. Host-level network isolation, a dedicated
+least-privilege application database identity, an actual isolated OAuth
+configuration, and authenticated MCP E2E are still release gates.
+
+For Browser Run, the existing private runtime smoke Workflow accepts only the
+additional fixed fixture {"version":1,"operation":"browser"}. It calls the same
+HMAC gateway with one deterministic browser reservation and never invokes AI or
+creates a child workflow. Enable only on the closed, exact CI candidate after
+refreshing budget evidence and confirming browser headroom; restore all flags
+after terminal status. This tests a synthetic screenshot, not a public browser
+session or arbitrary website. No retries or paid fallback.

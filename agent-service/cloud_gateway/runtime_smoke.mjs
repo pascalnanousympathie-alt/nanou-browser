@@ -45,3 +45,26 @@ export async function runGatewaySmoke({handler,bindings,instanceId,now=()=>Math.
   return {auth_status:401,ai_status:200,duplicate_status:409,workflow_status:wf.status,
     ...(wf.status===200&&wf.data?.result?.accepted===true?{workflow_instance:workflowId(account,wfId),passed:true}:{passed:false})};
 }
+
+export function isFixedBrowserSmokePayload(payload){
+  if(typeof payload==="string"){
+    if(payload!=='{"version":1,"operation":"browser"}')return false;
+    payload=JSON.parse(payload);
+  }
+  return payload!==null&&typeof payload==="object"&&!Array.isArray(payload)&&
+    Object.keys(payload).length===2&&Object.hasOwn(payload,"version")&&payload.version===1&&
+    Object.hasOwn(payload,"operation")&&payload.operation==="browser";
+}
+export async function runGatewayBrowserSmoke({handler,bindings,instanceId,now=()=>Math.floor(Date.now()/1000)}){
+  if(!UUID.test(instanceId??"")||typeof handler!=="function"||
+      bindings.NANOU_FREE_PLAN_VERIFIED!=="true"||bindings.NANOU_BROWSER_PROBE_ENABLED!=="true")
+    throw Error("Browser smoke unavailable");
+  const account=await digest("nanou-runtime-browser-smoke-v1");
+  const id=await requestId(instanceId,"browser");
+  const body=JSON.stringify({account,issued_at:now(),operation:"browser",request_id:id,target:null});
+  const r=await invoke(handler,body,await signedHeaders(bindings.NANOU_GATEWAY_SECRET,body));
+  const output=r.data?.result;
+  const passed=r.status===200&&output?.passed===true&&output.fixture==="nanou-cloud-sandbox"&&
+    Number.isSafeInteger(output.png_bytes)&&output.png_bytes>=8&&output.png_bytes<=512*1024;
+  return {passed,browser_status:r.status,...(passed?{png_bytes:output.png_bytes}:{})};
+}

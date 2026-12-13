@@ -6,6 +6,7 @@ on:
     paths:
       - "agent-service/**"
       - "Dockerfile"
+      - "Dockerfile.public-sandbox"
       - ".github/workflows/hosted-public-sandbox-ci.yml"
 
 permissions:
@@ -67,6 +68,8 @@ jobs:
           print("Full regression gate:", counts)
           assert counts["tests"] > 0 and not any(counts[k] for k in ("failures", "errors", "skipped")), counts
           PY
+      - name: Auth0 isolated claim-policy regression
+        run: node --test agent-service/auth0/public_post_login.test.cjs
       - name: JavaScript panel regression
         run: node --test agent-service/tests/browser_ui.test.cjs
       - name: Cloud gateway regression
@@ -111,6 +114,12 @@ jobs:
           set -euo pipefail
           git archive HEAD | docker build --tag nanou-ci:local -
           docker run --rm --network none --entrypoint python nanou-ci:local -c 'import server; assert server.app is not None; print("Owner image imports successfully")'
+      - name: Build isolated public candidate without publishing
+        run: |
+          set -euo pipefail
+          git archive HEAD | docker build -f Dockerfile.public-sandbox --tag nanou-public-ci:local -
+          docker run --rm --network none --entrypoint python nanou-public-ci:local -c 'import os; import public_entrypoint; assert os.geteuid() != 0; print("Public candidate imports as non-root")'
+          docker run --rm --network none --entrypoint python nanou-public-ci:local -c 'import public_entrypoint; exec("try:\n public_entrypoint.create_app()\nexcept RuntimeError as e:\n assert str(e)==\"Explicit public-sandbox-only configuration required.\"\nelse:\n raise AssertionError(\"Unconfigured public startup must fail closed\")")'
 
   cloud-build:
     if: github.repository == 'pascalnanousympathie-alt/nanou-browser' && github.event.repository.private == false

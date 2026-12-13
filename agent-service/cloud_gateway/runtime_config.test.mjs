@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {dedicatedDsn,gatewayBindings} from "./runtime_config.mjs";
 import {createHandler} from "./handler.mjs";
-import {runGatewaySmoke,isFixedSmokePayload} from "./runtime_smoke.mjs";
+import {runGatewaySmoke,isFixedSmokePayload,runGatewayBrowserSmoke,isFixedBrowserSmokePayload} from "./runtime_smoke.mjs";
 const base="postgresql://nanou_cloud_gateway_runtime:fixture@ep-example.neon.tech/nanou_browser_sandbox_cloud?sslmode=require";
 test("only the intended API-managed runtime or publisher TLS DSN",()=>{
   assert.equal(dedicatedDsn(base,"nanou_cloud_gateway_runtime"),base);
@@ -45,4 +45,20 @@ test("REST string payload and native binding payload have the same fixed contrac
   for(const value of [undefined,null,[],{},1,'1','{"version":2}','{"version":1,"other":true}',{version:1,other:true},'{"version":1,"version":1}']){
     assert.equal(isFixedSmokePayload(value),false);
   }
+});
+
+test("private browser-only smoke: exact payload, disabled gate, single reservation, replay",async()=>{
+  assert.equal(isFixedBrowserSmokePayload('{"version":1,"operation":"browser"}'),true);
+  assert.equal(isFixedBrowserSmokePayload({version:1,operation:"browser"}),true);
+  for(const p of [null,{version:1},{version:1,operation:"ai"},{version:1,operation:"browser",url:"https://example.org"}])
+    assert.equal(isFixedBrowserSmokePayload(p),false);
+  const bindings={NANOU_FREE_PLAN_VERIFIED:"true",NANOU_BROWSER_PROBE_ENABLED:"true",NANOU_GATEWAY_SECRET:"ab".repeat(32)};
+  const seen=new Set();let executed=0;
+  const handler=createHandler({reserve:(_,p)=>{if(seen.has(p.request_id))return "duplicate";seen.add(p.request_id);return "reserved";},
+    execute:(_,p)=>{assert.equal(p.operation,"browser");executed++;return {passed:true,fixture:"nanou-cloud-sandbox",png_bytes:128};},now:()=>100});
+  const args={handler:r=>handler(r,bindings),bindings,instanceId:"11111111-1111-4111-8111-111111111111",now:()=>100};
+  await assert.rejects(runGatewayBrowserSmoke({...args,bindings:{...bindings,NANOU_BROWSER_PROBE_ENABLED:"false"}}));
+  assert.deepEqual(await runGatewayBrowserSmoke(args),{passed:true,browser_status:200,png_bytes:128});
+  assert.deepEqual(await runGatewayBrowserSmoke(args),{passed:false,browser_status:409});
+  assert.equal(executed,1);
 });
