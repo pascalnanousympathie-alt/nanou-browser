@@ -5,6 +5,9 @@ Do not bind publicly or reuse owner credentials, merchant data or live profiles.
 """
 import os
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+
 from oauth_resource import CONFIG_KEYS
 from postgres_sandbox import PostgresSandboxLedger
 from public_browser_pool import PublicBrowserPool
@@ -17,6 +20,9 @@ PUBLIC_CONFIG_KEYS = (
     "NANOU_PUBLIC_OAUTH_RESOURCE", "NANOU_PUBLIC_OAUTH_CLIENT_ID",
     "NANOU_PUBLIC_OAUTH_SCOPE", "NANOU_PUBLIC_OAUTH_USER_ACCESS_CLAIM",
 )
+BILLING_ONLY_DATABASE = "nanou_browser_sandbox_papi_webhook"
+BILLING_ENV_PREFIXES = ("NANOU_PAPI_", "NANOU_PRODUCTION_BILLING_")
+
 OWNER_ONLY_ENV = CONFIG_KEYS + (
     "NANOU_AGENT_API_KEY", "NANOU_DATABASE_URL", "NANOU_BROWSER_CDP_URL",
     "NANOU_LLM_API_KEY",
@@ -26,6 +32,8 @@ OWNER_ONLY_ENV = CONFIG_KEYS + (
 def create_app():
     if os.environ.get("NANOU_PUBLIC_SANDBOX_ONLY") != "true":
         raise RuntimeError("Explicit public-sandbox-only configuration required.")
+    if any(key.startswith(BILLING_ENV_PREFIXES) and value for key, value in os.environ.items()):
+        raise RuntimeError("Merchant configuration must not be present in the public sandbox worker.")
     if (any(os.environ.get(k) for k in OWNER_ONLY_ENV) or
             any(k.startswith("NANOU_CREDENTIAL_") and value for k, value in os.environ.items())):
         raise RuntimeError("Owner configuration must not be present in the public sandbox worker.")
@@ -41,14 +49,15 @@ def create_app():
         if not 300 <= price <= 10**8:
             raise ValueError("Invalid synthetic quote.")
         dsn = os.environ["NANOU_PUBLIC_DATABASE_URL"]
-    except (KeyError, ValueError, TypeError):
+        db_config = conninfo_to_dict(dsn)
+        if db_config.get("dbname") == BILLING_ONLY_DATABASE:
+            raise ValueError("Dedicated public runtime database required, not billing QA.")
+    except (KeyError, ValueError, TypeError, psycopg.Error):
         raise RuntimeError("Incomplete or invalid dedicated sandbox configuration.") from None
     try:
         cloud = None
         if os.environ.get("NANOU_PUBLIC_CLOUD_ENABLED") == "true":
             from cloud_client import CloudSandboxClient
-            from psycopg.conninfo import conninfo_to_dict
-            db_config = conninfo_to_dict(dsn)
             if db_config.get("dbname") != "nanou_browser_sandbox_cloud":
                 raise ValueError("Cloud gateway needs the same dedicated cloud ledger.")
             cloud = CloudSandboxClient(os.environ["NANOU_PUBLIC_CLOUD_GATEWAY_ORIGIN"],

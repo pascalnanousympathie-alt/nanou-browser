@@ -63,9 +63,9 @@ provisioned before creating a new test checkout. Do not attach this to
 the existing noVNC tunnel. The existing paid order is not recreated.
 
 
-## Stable receiver candidate (not deployed)
+## Stable receiver (dedicated Sandbox deployed)
 
-The proposed dedicated Render QA receiver uses a stable provider hostname,
+The dedicated Render QA receiver uses a stable provider hostname,
 not a changing Quick Tunnel. The checkout adapter requires an exact
 operator-verified stable origin under the dedicated service-name pattern
 and the existing callback echo check. Example names are not deployed URLs.
@@ -89,8 +89,9 @@ restart. Operator read-back alone does not create the marker. Synthetic
 signature tests and ledger tests are NOT external Papi delivery evidence.
 Papi automatically sends notifications once; on failure, use its official
 dashboard resend and/or authenticated GET rather than creating another payment.
-A real signed external receipt, secure credential provisioning, stable
-service creation and independent security review remain mandatory.
+A real signed external receipt, secure credential provisioning and stable
+service creation were validated on 2026-12-13; independent production
+security review remains mandatory. See PRODUCTION_READINESS.md.
 
 ## Dedicated hosting image
 
@@ -105,3 +106,13 @@ Use a separate Free service for bounded QA, auto-deploy off, no keepalive
 scheduler or paid fallback. The hosted image and synthetic tests do not
 prove an external callback. Do not activate or create another checkout
 until the actual service configuration and signed-path gates pass.
+
+## Bounded missing-callback recovery
+
+The operator-only `papi_sandbox_recovery.reconcile_known_orders` helper
+accepts at most 20 distinct known Sandbox references. It skips unclaimed,
+unbound and settled orders before any provider access, obtains authenticated
+GET read-back outside the database transaction, and uses the existing atomic
+settlement. It stops the batch on transient provider failure. Its results
+contain only counts and never manufacture a signed callback receipt. It is
+not mounted on any HTTP/MCP surface and is not an enabled scheduled job.

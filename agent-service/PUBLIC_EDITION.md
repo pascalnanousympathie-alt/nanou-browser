@@ -123,3 +123,14 @@ See PUBLIC_RUNTIME.md for the opt-in, eight-tool stateless sandbox application
 factory and its explicit OAuth, ownership and quota boundaries. This does not
 publish a plugin, provision an OAuth provider, enable checkout or expose any
 new hosted endpoint. No live customer credentials or data have been used.
+
+## Public commerce boundary (2026-12-13)
+
+The dedicated external Papi Sandbox checkout has been independently verified.
+It is not the public MCP database or a live billing service. Current OpenAI
+plugin guidelines allow existing paid accounts to sign in, but prohibit
+selling digital subscriptions/credits or initiating upgrades through plugins.
+Keep plugin account access separate from any independently operated website
+billing. Do not put checkout links, prices or upsells in the plugin UI/tools.
+See PRODUCTION_READINESS.md for recorded evidence, remaining release gates and
+source links. No public launch or live charging is authorized by this note.
