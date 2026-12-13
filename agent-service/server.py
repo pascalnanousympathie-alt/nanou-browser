@@ -1163,9 +1163,12 @@ async def _run_autonomous(goal: str, start_url: str | None, session_id: str | No
                     ok=bool(isinstance(result,dict) and result and not human_block and
                             not result.get("error") and result.get("ok") is not False)
                     if name=="fetch_many" and isinstance(result,dict):
-                        rows=result.get("results")
-                        ok=ok and isinstance(rows,list) and bool(rows) and all(
-                            isinstance(row,dict) and not row.get("error") for row in rows)
+                        rows=result.get("pages")
+                        requested=result.get("requested_count")
+                        success=result.get("success_count")
+                        ok=ok and type(requested) is int and type(success) is int and (
+                            isinstance(rows,list) and 1<=requested==success==len(rows)<=10
+                            and all(isinstance(row,dict) and "error" not in row for row in rows))
                     payload=json.dumps(result,ensure_ascii=False,default=str)[:8000]
                     trace.append({"step":index,"tool":name,"ok":ok,
                                   "summary":"Human action required." if human_block else "Tool observation returned." if ok else "Tool failed."})

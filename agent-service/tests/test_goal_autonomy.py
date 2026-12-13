@@ -94,3 +94,43 @@ def test_model_client_closed_on_cancellation(monkeypatch):
     else:
         raise AssertionError("Cancellation must propagate")
     assert model.closed
+
+
+def test_batch_fetch_requires_actual_complete_page_results(monkeypatch):
+    for pages,success,expected in [
+        ([{"url":"https://example.org/","text":"Synthetic"}],1,"completed"),
+        ([{"url":"https://example.org/","error":"unavailable"}],0,"interrupted"),
+        ([{"url":"https://example.org/","error":""}],1,"interrupted"),
+    ]:
+        model,_,_=install(monkeypatch,[
+            message(action("fetch_many",urls=["https://example.org/"])),
+            message(action("finish_task",outcome="completed",answer="Observed batch.",evidence_steps=[1])),
+        ])
+        async def execute(*args):
+            return {"requested_count":1,"success_count":success,"pages":pages}
+        monkeypatch.setattr(server,"_execute_agent_tool",execute)
+        result=asyncio.run(server._run_autonomous("Research any project",None,None,2))
+        assert result["status"]==expected
+        assert model.closed
+
+
+def test_first_navigation_creates_session_only_when_needed(monkeypatch):
+    model,observed,_=install(monkeypatch,[
+        message(action("navigate",url="https://example.org/")),
+        message(action("snapshot")),
+        message(action("finish_task",outcome="completed",answer="Inspected.",evidence_steps=[1,2])),
+    ])
+    created=[]
+    async def create(url):
+        created.append(url)
+        return NS(session_id="synthetic-session")
+    async def status(sid):
+        assert sid=="synthetic-session"
+        return {"session_id":sid,"url":"https://example.org/","title":"Example"}
+    monkeypatch.setattr(server,"pool",NS(create=create,status=status))
+    result=asyncio.run(server._run_autonomous("Navigate from an arbitrary goal",None,None,2))
+    assert result["status"]=="completed"
+    assert result["session_id"]=="synthetic-session"
+    assert created==["https://example.org/"]
+    assert observed[0][0]=="synthetic-session"
+    assert model.closed
