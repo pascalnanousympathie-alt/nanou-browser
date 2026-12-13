@@ -28,6 +28,7 @@ from run_store import PostgresRunStore, retention_days
 from oauth_resource import configured_oauth
 from advanced_navigation import AdvancedNavigation
 from private_workspace import PrivateWorkspace
+from private_worker_bridge import worker_status
 
 private_workspace = PrivateWorkspace()
 
@@ -1649,8 +1650,14 @@ async def browser_resize_viewport(session_id: str, width: int, height: int) -> d
 
 
 @mcp.tool()
+async def worker_execution_status() -> dict[str, Any]:
+    """Report private worker readiness without executing code or exposing configuration."""
+    return worker_status()
+
+
+@mcp.tool()
 async def file_list() -> dict[str, Any]:
-    """List generated private workspace files and their revisions. The workspace is volatile, not a host filesystem."""
+    """List generated private workspace files and their revisions. Storage may be volatile or encrypted PostgreSQL, depending on operator configuration. No host filesystem access."""
     return await asyncio.to_thread(private_workspace.invoke, "file_list", {})
 
 

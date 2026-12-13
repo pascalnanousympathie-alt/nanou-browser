@@ -27,7 +27,7 @@ jobs:
       - name: Install checked-in dependencies
         run: python -m pip install -r requirements.txt
       - name: OAuth and private-token regression
-        run: python -m pytest -q tests/test_oauth_resource.py tests/test_private_mcp_token.py tests/test_advanced_navigation.py tests/test_credentials.py tests/test_private_workspace.py tests/test_private_workspace_store.py tests/test_private_worker.py
+        run: python -m pytest -q tests/test_oauth_resource.py tests/test_private_mcp_token.py tests/test_advanced_navigation.py tests/test_credentials.py tests/test_private_workspace.py tests/test_private_workspace_store.py tests/test_private_worker.py tests/test_private_worker_bridge.py
       - name: Interactive panel regression
         run: node --test tests/browser_ui.test.cjs
 

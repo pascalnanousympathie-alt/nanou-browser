@@ -110,7 +110,10 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             assert r.status_code == 202
             _, listed = rpc("tools/list")
             names = {t["name"] for t in listed["tools"]}
-            assert len(names) == 40
+            assert len(names) == 41
+            assert "worker_execution_status" in names
+            monkeypatch.delenv("NANOU_PRIVATE_WORKER_ENABLED", raising=False)
+            assert call("worker_execution_status") == {"status": "disabled", "execution_available": False}
             assert {"file_list", "file_info", "file_read", "file_create", "file_write",
                     "file_copy", "file_move", "file_search"} <= names
             assert {"browser_tab_create", "browser_tab_switch", "browser_open_ui",
