@@ -72,3 +72,16 @@ The stable original private service is not changed. Deploy only after
 private-auth CI and explicit approval of the target. Review MCP tool-level
 permissions before attaching this connection. Revocation must be tested.
 No public release, arbitrary execution worker or payment changes.
+
+## Private owner navigation candidate
+
+Backport the seven existing, bounded advanced navigation tools from the
+validated development branch 5b50330, without replacing the private preview
+entrypoint or importing public billing/tenant configuration. The interactive
+panel gains explicit managed-tab selection, switch, create, close, and GET
+reload. A switch or close invalidates prior saved-login approval; only the
+same session's managed tabs are selectable. The authorization route rechecks
+the session identity under its lock after URL validation. The existing
+private MCP candidate now declares 32 owner tools (25 + 7); the installed
+preview still declares 25 until an approved deployment and client rescan.
+This is not an arbitrary cloud terminal or a complete GPT Work replacement.

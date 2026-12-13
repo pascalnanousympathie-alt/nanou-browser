@@ -255,10 +255,12 @@ def test_credential_approval_http_route_requires_bearer_and_exact_origin(monkeyp
         url = "https://github.com/login"
     class FakeSession:
         page = FakePage()
+        lock = asyncio.Lock()
 
+    session = FakeSession()
     monkeypatch.setenv("NANOU_AGENT_API_KEY", "test-only-credential-token")
     monkeypatch.setattr(server, "load_browser_credential", lambda _credential_id: credential)
-    monkeypatch.setattr(server.pool, "get", lambda _session_id: FakeSession())
+    monkeypatch.setattr(server.pool, "get", lambda _session_id: session)
     async def assert_public(_url):
         return _url
     monkeypatch.setattr(server, "_assert_public_url", assert_public)
@@ -289,10 +291,12 @@ def test_credential_approval_http_route_rejects_other_origin(monkeypatch):
         url = "https://evil.example/login"
     class FakeSession:
         page = FakePage()
+        lock = asyncio.Lock()
 
+    session = FakeSession()
     monkeypatch.setenv("NANOU_AGENT_API_KEY", "test-only-credential-token")
     monkeypatch.setattr(server, "load_browser_credential", lambda _credential_id: credential)
-    monkeypatch.setattr(server.pool, "get", lambda _session_id: FakeSession())
+    monkeypatch.setattr(server.pool, "get", lambda _session_id: session)
     client = TestClient(server.app)
     response = client.post(
         "/api/credentials/authorize",
@@ -303,3 +307,41 @@ def test_credential_approval_http_route_rejects_other_origin(monkeypatch):
     assert "allowlisted origin" in response.json()["error"]
 
 
+
+
+def test_credential_approval_rejects_replaced_session_after_validation(monkeypatch):
+    credential = BrowserCredential(
+        credential_id="GITHUB",
+        origin="https://github.com",
+        username="user-for-test",
+        password="password-for-test",
+        username_selector="input[name='login']",
+        password_selector="input[name='password']",
+    )
+
+    class FakePage:
+        url = "https://github.com/login"
+
+    class FakeSession:
+        def __init__(self):
+            self.page = FakePage()
+            self.lock = asyncio.Lock()
+
+    session, replacement = FakeSession(), FakeSession()
+    responses = iter((session, replacement))
+    monkeypatch.setenv("NANOU_AGENT_API_KEY", "test-only-credential-token")
+    monkeypatch.setattr(server, "load_browser_credential", lambda _credential_id: credential)
+    monkeypatch.setattr(server.pool, "get", lambda _session_id: next(responses))
+
+    async def assert_public(url):
+        return url
+
+    monkeypatch.setattr(server, "_assert_public_url", assert_public)
+    client = TestClient(server.app)
+    response = client.post(
+        "/api/credentials/authorize",
+        headers={"Authorization": "Bearer test-only-credential-token"},
+        json={"session_id": "replaced-session-test", "credential_id": "GITHUB"},
+    )
+    assert response.status_code == 400
+    assert not server.credential_approvals.consume("replaced-session-test", "GITHUB")
