@@ -32,6 +32,8 @@ def test_sealed_snapshot_roundtrip_and_tamper():
 def test_dedicated_configuration():
     assert store.parse_key(ENCODED) == KEY
     assert store.validate_dsn(DSN) == DSN
+    actual_style = DSN.replace("db.example", "ep-restored-neon-pooler.example")
+    assert store.validate_dsn(actual_style) == actual_style
     for dsn in (DSN.replace("private_workspace", "sandbox_papi_webhook"),
                 DSN.replace("verify-full", "require"),
                 DSN.replace("nanou_workspace_runtime", "postgres"),

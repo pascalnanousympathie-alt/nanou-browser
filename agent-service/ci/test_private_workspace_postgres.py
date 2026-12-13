@@ -20,6 +20,7 @@ def test_postgres_encrypted_workspace_reopen_and_concurrency():
         with psycopg.connect(dsn) as connection:
             assert connection.execute("SELECT current_database(),current_user").fetchone() == (
                 "nanou_browser_private_workspace", "nanou_workspace_runtime")
+            PostgresWorkspaceStore.verify_identity(connection)
             return PostgresWorkspaceStore.operate_connection(connection, KEY, name, arguments)
 
     assert invoke("file_list")["files"] == []

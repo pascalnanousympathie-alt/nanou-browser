@@ -50,7 +50,7 @@ def validate_dsn(dsn):
         host = cfg.get("host", "")
         if (set(cfg) - allowed or cfg.get("dbname") != DATABASE or cfg.get("user") != ROLE
                 or cfg.get("sslmode") != "verify-full" or not host
-                or any(c in host for c in ",/ \\t\\r\\n") or not cfg.get("password")):
+                or any(c.isspace() or c in ",/" for c in host) or not cfg.get("password")):
             raise ValueError
     except (ValueError, TypeError, psycopg.Error):
         raise ValueError("Dedicated workspace PostgreSQL URL with verified TLS required.") from None
@@ -118,6 +118,10 @@ class PostgresWorkspaceStore:
     def verify_connection(connection):
         if not connection.pgconn.ssl_in_use:
             raise ValueError("Verified TLS required.")
+        PostgresWorkspaceStore.verify_identity(connection)
+
+    @staticmethod
+    def verify_identity(connection):
         row = connection.execute(
             """SELECT current_database(), current_user, rolsuper, rolcreatedb, rolcreaterole,
                       rolbypassrls, rolreplication,
