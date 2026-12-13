@@ -853,7 +853,7 @@ def test_run_registry_bounds_queue_and_concurrent_execution(monkeypatch):
         peak_active = max(peak_active, active)
         try:
             await release.wait()
-            return {"session_id": None, "answer": "synthetic test result"}
+            return {"status": "completed", "session_id": None, "answer": "synthetic test result"}
         finally:
             active -= 1
 
@@ -955,7 +955,7 @@ def test_run_registry_bounds_pending_url_validation_admissions(monkeypatch):
         peak_active = max(peak_active, active)
         try:
             await execution_gate.wait()
-            return {"session_id": None, "answer": "synthetic admission result"}
+            return {"status": "completed", "session_id": None, "answer": "synthetic admission result"}
         finally:
             active -= 1
 

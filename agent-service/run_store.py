@@ -70,6 +70,10 @@ def persisted_run_values(record: Any) -> dict[str, Any]:
     if raw_result is not None:
         safe_result = {
             "status": redact_persisted_text(raw_result.get("status"), 32),
+            "reason": redact_persisted_text(raw_result.get("reason"), 80),
+            "verification": redact_persisted_text(raw_result.get("verification"), 80),
+            "evidence_steps": [n for n in (raw_result.get("evidence_steps") or [])
+                               if type(n) is int and 1 <= n <= 20][:20],
             "answer": redact_persisted_text(raw_result.get("answer"), 4000),
             "url": redact_persisted_url(raw_result.get("url")),
             "title": redact_persisted_text(raw_result.get("title"), 300),

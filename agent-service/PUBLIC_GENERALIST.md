@@ -63,3 +63,17 @@ artifacts and static jobs still require explicit composition and independent
 human authorization; they are not silently granted in production. Auth0 live
 login, hosting isolation, real connector credentials and full external
 MCP/terminal capabilities remain separate release gates.
+
+## Existing owner browser runner
+
+The owner-side goal-driven browser runner can now start without a required
+website or session. Search/fetch may discover sources before the first
+navigation lazily creates a browser. It uses the existing configured model
+only (no new provider or paid fallback). Every real tool call counts against
+the existing action budget, including failures, and the model client closes
+on failure or cancellation. Completion requires a dedicated finish_task
+report referencing successful numbered tool observations; free-text claims
+and step exhaustion are interrupted, not completed. A consequential refusal
+stops further model actions. Evidence references are model-reported, not
+independent proof that a real-world goal has been achieved. No owner service
+deployment or permission change is part of this source update.

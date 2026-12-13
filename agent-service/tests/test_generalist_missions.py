@@ -46,7 +46,7 @@ def test_project_neutral_cross_domain_execution_and_replay(tmp_path,verifier,key
         step("open","browser_session_create",{"url":"https://example.org/"}),
         step("inspect","browser_snapshot",{"session_id":ref("open","session_id")},["open"]),
         step("write","file_create",{"path":"reports/note.txt","text":"Synthetic project note"}),
-        step("check","file_info",{"path":"reports/note.txt"},["write"],{"sha256":ref("write","sha256"),"revision":ref("write","revision")}),
+        step("check","file_read",{"path":"reports/note.txt","offset":0},["write"],{"sha256":ref("write","sha256"),"revision":ref("write","revision"),"text_characters":22}),
         step("report","document_create",{"path":"reports/report.docx","title":"Different project","paragraphs":["Synthetic result"]},["check"]),
         step("verify","file_info",{"path":"reports/report.docx"},["report"],{"sha256":ref("report","sha256"),"text":False}),
         step("close","browser_session_close",{"session_id":ref("open","session_id")},["open"],{"closed":True,"ownership_cleanup_pending":False}),

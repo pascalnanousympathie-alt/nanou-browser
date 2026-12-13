@@ -115,7 +115,11 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
             allowed_hosts=[p.netloc, p.hostname, p.hostname + ":443"],
             allowed_origins=[f"{p.scheme}://{p.netloc}"],
         ),
-        instructions="Restricted sandbox browser. Do not enter credentials, payments or private data.",
+        instructions=("Restricted sandbox browser. Do not enter credentials, payments or private data. "
+                      + ("For any authorized project, discover available capabilities with mission_capabilities, "
+                         "inspect using direct read tools, and construct explicit dependent steps with evidence checks. "
+                         "Continue independent steps when a dependency fails; do not replay uncertain actions. "
+                         if missions is not None else "")),
     )
 
     @mcp.tool()

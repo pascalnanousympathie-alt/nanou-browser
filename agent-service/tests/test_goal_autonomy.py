@@ -1,0 +1,96 @@
+"""Goal-only owner runner with a fake model, no provider inference or network."""
+import asyncio
+import json
+from types import SimpleNamespace as NS
+
+import server
+
+
+def action(name, **kwargs):
+    return NS(id="call-"+name,function=NS(name=name,arguments=json.dumps(kwargs)))
+
+
+def message(*calls, text=None):
+    return NS(choices=[NS(message=NS(content=text,tool_calls=list(calls)))])
+
+
+def install(monkeypatch, responses):
+    monkeypatch.setenv("NANOU_LLM_API_KEY","synthetic-model-key")
+    calls=[]
+    class Model:
+        def __init__(self,**kwargs):
+            self.chat=NS(completions=self)
+            self.closed=False
+        async def create(self,**kwargs):
+            calls.append(kwargs)
+            return responses.pop(0)
+        async def close(self):
+            self.closed=True
+    model=Model()
+    monkeypatch.setattr(server,"AsyncOpenAI",lambda **kwargs:model)
+    observed=[]
+    async def execute(session_id,name,args):
+        observed.append((session_id,name,args))
+        return {"results":[{"title":"Synthetic source"}]}
+    monkeypatch.setattr(server,"_execute_agent_tool",execute)
+    return model,observed,calls
+
+
+def test_goal_only_research_without_start_url(monkeypatch):
+    model,observed,_=install(monkeypatch,[
+        message(action("search",query="New arbitrary project")),
+        message(action("finish_task",outcome="completed",answer="Observed source.",evidence_steps=[1])),
+    ])
+    result=asyncio.run(server._run_autonomous("Research any authorized project",None,None,2))
+    assert result["status"]=="completed"
+    assert result["verification"]=="model_claim_with_tool_references"
+    assert result["evidence_steps"]==[1]
+    assert result["session_id"] is None
+    assert observed[0][0] is None and observed[0][1]=="search"
+    assert model.closed
+
+
+def test_actual_action_budget_not_model_rounds(monkeypatch):
+    model,observed,_=install(monkeypatch,[
+        message(action("search",query="a"),action("fetch",url="https://example.org/")),
+    ])
+    result=asyncio.run(server._run_autonomous("Multiple actions",None,None,1))
+    assert result["status"]=="interrupted"
+    assert result["reason"]=="step_budget"
+    assert not observed and model.closed
+
+
+def test_final_text_or_unobserved_evidence_not_completed(monkeypatch):
+    for response in [
+        message(text="I finished everything"),
+        message(action("finish_task",outcome="completed",answer="All done",evidence_steps=[99])),
+    ]:
+        model,observed,_=install(monkeypatch,[response])
+        result=asyncio.run(server._run_autonomous("Finish an arbitrary task",None,None,2))
+        assert result["status"]=="interrupted" and not observed and model.closed
+
+
+def test_consequential_block_stops_independent_model_actions(monkeypatch):
+    model,_,_=install(monkeypatch,[message(action("click",target="Confirm payment"),action("search",query="later"))])
+    seen=[]
+    async def denied(*args):
+        seen.append(args)
+        return {"blocked":True,"reason":"Human action"}
+    monkeypatch.setattr(server,"_execute_agent_tool",denied)
+    result=asyncio.run(server._run_autonomous("Check a task boundary",None,None,3))
+    assert result["status"]=="interrupted" and result["reason"]=="needs_human"
+    assert len(seen)==1 and result["trace"][0]["ok"] is False and model.closed
+
+
+def test_model_client_closed_on_cancellation(monkeypatch):
+    model,_,_=install(monkeypatch,[])
+    async def cancelled(**kwargs):
+        raise asyncio.CancelledError()
+    model.create=cancelled
+    try:
+        asyncio.run(server._run_autonomous("Cancel this request",None,None,2))
+    except asyncio.CancelledError:
+        pass
+    else:
+        raise AssertionError("Cancellation must propagate")
+    assert model.closed

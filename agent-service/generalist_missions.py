@@ -70,7 +70,7 @@ BROWSER = {
     "browser_navigate": spec({"session_id": str, "url": str}, SESSION, ("session_id",), "browser", "action"),
     "browser_snapshot": spec({"session_id": str}, {"session_id": "uuid", "text_characters": "int"}, ("session_id","text_characters"), "browser"),
     "browser_form_controls": spec({"session_id": str}, {"session_id": "uuid", "controls_count": "int"}, ("controls_count",), "browser"),
-    "browser_scroll": spec({"session_id": str, "direction": str, "pixels": int}, SESSION, (), "browser", "action"),
+    "browser_scroll": spec({"session_id": str, "direction": str, "pixels": int}, SESSION, ("session_id",), "browser", "action"),
     "browser_session_close": spec({"session_id": str}, {"session_id":"uuid", "closed":"bool","ownership_cleanup_pending":"bool"}, ("session_id","closed","ownership_cleanup_pending"), "browser", "action"),
 }
 WORKSPACE = {
@@ -304,6 +304,10 @@ class MissionEngine:
             view["same_url"]=type(view.get("url")) is str and view["url"]==args["url"]
         if name in ("browser_snapshot","file_read") and type(view.get("text")) is str:
             view["text_characters"]=len(view["text"])
+            if name=="file_read":
+                # file_read returns the content in the field file_info uses
+                # as a type marker. Never persist the content in the journal.
+                view["text"]=True
         for field,key in (("controls","controls_count"),("files","files_count"),("matches","matches_count")):
             if type(view.get(field)) is list:
                 view[key]=len(view[field])
