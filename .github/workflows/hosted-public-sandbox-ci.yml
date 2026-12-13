@@ -127,11 +127,7 @@ jobs:
         with:
           node-version: "24"
       - name: Install pinned cloud build dependencies
-        run: |
-          if [ ! -f package-lock.json ]; then
-            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          fi
-          npm ci --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Build only, no Cloudflare credentials or deployment
         run: |
           npm test
