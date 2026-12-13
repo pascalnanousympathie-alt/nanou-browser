@@ -45,6 +45,9 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS sandbox_workspace_grants (
         owner_id TEXT PRIMARY KEY REFERENCES accounts(account_id),
         expires_at BIGINT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS sandbox_workspace_grant_epochs (
+        owner_id TEXT PRIMARY KEY REFERENCES accounts(account_id),
+        generation TEXT NOT NULL)""",
 )
 TOOLS = frozenset({"file_list", "file_info", "file_read", "file_create", "file_write",
                    "file_copy", "file_move", "file_search"})
@@ -119,6 +122,17 @@ class SandboxWorkspace:
                          (owner,)).fetchone()
         return row[0] if row and row[0] > int(time.time()) else 0
 
+    @staticmethod
+    def _grant_generation(db, owner):
+        row = db.execute("SELECT generation FROM sandbox_workspace_grant_epochs WHERE owner_id=?",
+                         (owner,)).fetchone()
+        return row[0] if row else None
+
+    @staticmethod
+    def _revoke_grant(db, owner):
+        db.execute("DELETE FROM sandbox_workspace_grants WHERE owner_id=?", (owner,))
+        db.execute("DELETE FROM sandbox_workspace_grant_epochs WHERE owner_id=?", (owner,))
+
     def human_grant(self, ctx):
         owner = self._human(ctx)
         with self.ledger._transaction() as db:
@@ -127,12 +141,15 @@ class SandboxWorkspace:
             db.execute("""INSERT INTO sandbox_workspace_grants(owner_id,expires_at) VALUES (?,?)
                        ON CONFLICT(owner_id) DO UPDATE SET expires_at=excluded.expires_at""",
                        (owner, expiry))
+            db.execute("""INSERT INTO sandbox_workspace_grant_epochs(owner_id,generation) VALUES (?,?)
+                       ON CONFLICT(owner_id) DO UPDATE SET generation=excluded.generation""",
+                       (owner, str(uuid4())))
             return expiry
 
     def human_revoke(self, ctx):
         owner = self._human(ctx)
         with self.ledger._transaction() as db:
-            db.execute("DELETE FROM sandbox_workspace_grants WHERE owner_id=?", (owner,))
+            self._revoke_grant(db, owner)
 
     def human_list(self, ctx):
         owner = self._human(ctx)
@@ -146,7 +163,7 @@ class SandboxWorkspace:
         with self.ledger._transaction() as db:
             # A newly uploaded file must not become model-visible through a
             # previously approved grant. Revoke before adding private data.
-            db.execute("DELETE FROM sandbox_workspace_grants WHERE owner_id=?", (owner,))
+            self._revoke_grant(db, owner)
             return self._create(db, owner, path, data)
 
     def human_download(self, ctx, path):
@@ -160,7 +177,7 @@ class SandboxWorkspace:
         with self.ledger._transaction() as db:
             self._require_revision(self._file(db, owner, path), revision)
             db.execute("DELETE FROM sandbox_workspace_files WHERE owner_id=? AND path=?", (owner, path))
-            db.execute("DELETE FROM sandbox_workspace_grants WHERE owner_id=?", (owner,))
+            self._revoke_grant(db, owner)
 
     @staticmethod
     def _require_revision(row, expected):

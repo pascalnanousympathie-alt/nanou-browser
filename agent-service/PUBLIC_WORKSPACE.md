@@ -112,3 +112,12 @@ owner-local project write permissions remain independent launch gates.
   pattern scan found no match. This is not a comprehensive security audit.
 - No actual Chromium file-picker transfer, real customer files, hosted
   endpoint, payment, production deployment or owner preview modification.
+
+## Optional job integration
+
+See PUBLIC_JOBS.md. A new grant generation is issued on every human grant;
+revocation, successful upload and removal invalidate the generation.
+The optional static job scheduler is bound to that original generation
+and exact file revisions. It can write a new Markdown/JSON validation
+report without overwrite through the existing virtual workspace. No
+host paths, shell, browser file picker or new hosted endpoint are enabled.

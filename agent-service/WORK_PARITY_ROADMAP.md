@@ -128,3 +128,17 @@ still exposes eight browser tools; the optional composed sandbox exposes
 16. No host paths, shared desktop, live deployment or actual browser
 file-picker transfers are added. The original owner source inventory
 remains 32 and the installed preview remains 25.
+
+## Durable static coding jobs and reports
+
+See PUBLIC_JOBS.md. The optional public sandbox now has 24 tool
+definitions (8 browser, 8 virtual workspace, 7 job controls, 1 report
+export). The new application-lifetime scheduler checks exact authorized
+file revisions, reserves credits atomically, checkpoints static
+diagnostics, and supports pause/resume/cancel and reopen. Reports export
+to Markdown/JSON for human download. This is a bounded deterministic
+static-check agent, not an arbitrary coding or LLM agent. The existing
+owner source remains 32 tools; installed preview was last verified at 25.
+Actual command/code execution, builds, runtime tests, Git operations,
+multi-connector orchestration and native document generation remain
+unimplemented. Do not deploy before the existing launch gates pass.

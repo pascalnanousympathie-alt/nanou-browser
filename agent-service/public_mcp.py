@@ -69,7 +69,7 @@ class PublicMcpGuard:
 
 def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate,
                           pool_factory, *, owner_settings=None, max_accounts=2,
-                          idle_seconds=900, workspace=None):
+                          idle_seconds=900, workspace=None, jobs=None):
     if not isinstance(verifier, PublicOAuthVerifier) or not isinstance(gate, SandboxTenantGate):
         raise TypeError("Dedicated public sandbox verifier and ledger are required.")
     verifier.settings.require_separate_from_owner(owner_settings)
@@ -77,6 +77,10 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
         from public_workspace import SandboxWorkspace
         if not isinstance(workspace, SandboxWorkspace) or workspace.ledger is not gate.ledger:
             raise ValueError("Dedicated sandbox workspace required.")
+    if jobs is not None:
+        from public_jobs import StaticJobManager
+        if not isinstance(jobs, StaticJobManager) or jobs.workspace is not workspace:
+            raise ValueError("Jobs must use the same explicit synthetic workspace.")
     runtime = PublicSandboxRuntime(gate, pool_factory, max_accounts=max_accounts,
                                    idle_seconds=idle_seconds)
 
@@ -177,6 +181,47 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
             """Search approved virtual text files for a literal string."""
             return await asyncio.to_thread(workspace.invoke, "file_search", {"query": query})
 
+    if jobs is not None:
+        @mcp.tool()
+        async def agent_plan(files: list[dict[str, str]], request_id: str) -> dict:
+            """Plan 1-8 static checks of exact synthetic file revisions, using a UUID request ID. No code execution."""
+            return await asyncio.to_thread(jobs.invoke, "agent_plan", {"files": files, "request_id": request_id})
+
+        @mcp.tool()
+        async def agent_resume(job_id: str) -> dict:
+            """Start or resume an existing static-check plan before its authorization expires."""
+            return await asyncio.to_thread(jobs.invoke, "agent_resume", {"job_id": job_id})
+
+        @mcp.tool()
+        async def agent_pause(job_id: str) -> dict:
+            """Pause after the current atomic static check; preserve its checkpoint."""
+            return await asyncio.to_thread(jobs.invoke, "agent_pause", {"job_id": job_id})
+
+        @mcp.tool()
+        async def agent_cancel(job_id: str) -> dict:
+            """Cancel your own static-check job without consuming credits."""
+            return await asyncio.to_thread(jobs.invoke, "agent_cancel", {"job_id": job_id})
+
+        @mcp.tool()
+        async def agent_progress(job_id: str) -> dict:
+            """Inspect your own job status, deadline and committed step count."""
+            return await asyncio.to_thread(jobs.invoke, "agent_progress", {"job_id": job_id})
+
+        @mcp.tool()
+        async def agent_history() -> dict:
+            """List your own bounded static-check job history."""
+            return await asyncio.to_thread(jobs.invoke, "agent_history", {})
+
+        @mcp.tool()
+        async def agent_checkpoint(job_id: str) -> dict:
+            """Read static diagnostics and file revisions under the original human grant; never raw source."""
+            return await asyncio.to_thread(jobs.invoke, "agent_checkpoint", {"job_id": job_id})
+
+        @mcp.tool()
+        async def artifact_export(job_id: str, path: str) -> dict:
+            """Save an approved static-check report as a new Markdown or JSON virtual file."""
+            return await asyncio.to_thread(jobs.invoke, "artifact_export", {"job_id": job_id, "path": path})
+
     inner = mcp.streamable_http_app()
     sdk_lifespan = inner.router.lifespan_context
 
@@ -186,13 +231,20 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
         # browser pools and maintenance at the ASGI application lifetime.
         async with sdk_lifespan(app):
             maintenance = asyncio.create_task(runtime.maintain())
+            job_stop = asyncio.Event()
+            job_worker = asyncio.create_task(jobs.run(job_stop)) if jobs is not None else None
             try:
                 yield
             finally:
-                maintenance.cancel()
-                with suppress(asyncio.CancelledError):
-                    await maintenance
-                await runtime.shutdown()
+                job_stop.set()
+                try:
+                    if job_worker is not None:
+                        await job_worker
+                finally:
+                    maintenance.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await maintenance
+                    await runtime.shutdown()
 
     inner.router.lifespan_context = application_lifespan
     return PublicMcpGuard(inner, verifier), mcp, runtime
