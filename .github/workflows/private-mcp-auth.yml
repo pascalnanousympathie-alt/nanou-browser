@@ -62,4 +62,6 @@ jobs:
           PYTHONPATH: agent-service
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python -m pytest -q --tb=short -p no:cacheprovider agent-service/tests agent-service/ci/test_private_mcp_chromium.py
+          python -m pytest -q --tb=short -p no:cacheprovider agent-service/tests
+          # MCP StreamableHTTPSessionManager is single-use per process.
+          python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_private_mcp_chromium.py
