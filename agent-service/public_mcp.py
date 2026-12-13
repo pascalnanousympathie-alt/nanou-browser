@@ -69,7 +69,7 @@ class PublicMcpGuard:
 
 def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate,
                           pool_factory, *, owner_settings=None, max_accounts=2,
-                          idle_seconds=900, workspace=None, jobs=None):
+                          idle_seconds=900, workspace=None, jobs=None, artifacts=None):
     if not isinstance(verifier, PublicOAuthVerifier) or not isinstance(gate, SandboxTenantGate):
         raise TypeError("Dedicated public sandbox verifier and ledger are required.")
     verifier.settings.require_separate_from_owner(owner_settings)
@@ -81,6 +81,10 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
         from public_jobs import StaticJobManager
         if not isinstance(jobs, StaticJobManager) or jobs.workspace is not workspace:
             raise ValueError("Jobs must use the same explicit synthetic workspace.")
+    if artifacts is not None:
+        from public_artifacts import NativeArtifactEngine
+        if not isinstance(artifacts, NativeArtifactEngine) or artifacts.workspace is not workspace:
+            raise ValueError("Artifacts must use the same explicit synthetic workspace.")
     runtime = PublicSandboxRuntime(gate, pool_factory, max_accounts=max_accounts,
                                    idle_seconds=idle_seconds)
 
@@ -221,6 +225,27 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
         async def artifact_export(job_id: str, path: str) -> dict:
             """Save an approved static-check report as a new Markdown or JSON virtual file."""
             return await asyncio.to_thread(jobs.invoke, "artifact_export", {"job_id": job_id, "path": path})
+
+    if artifacts is not None:
+        @mcp.tool()
+        async def document_create(path: str, title: str, paragraphs: list[str]) -> dict:
+            """Generate a bounded synthetic Word document in an independently approved workspace."""
+            return await asyncio.to_thread(artifacts.invoke, "document_create", {"path": path, "title": title, "paragraphs": paragraphs})
+
+        @mcp.tool()
+        async def spreadsheet_create(path: str, title: str, headers: list[str], rows: list[list[str | int | float | bool | None]]) -> dict:
+            """Generate a bounded Excel table of literal values, without formulas or macros."""
+            return await asyncio.to_thread(artifacts.invoke, "spreadsheet_create", {"path": path, "title": title, "headers": headers, "rows": rows})
+
+        @mcp.tool()
+        async def presentation_create(path: str, title: str, slides: list[dict]) -> dict:
+            """Generate a bounded PowerPoint with slide titles and bullet lists."""
+            return await asyncio.to_thread(artifacts.invoke, "presentation_create", {"path": path, "title": title, "slides": slides})
+
+        @mcp.tool()
+        async def pdf_create(path: str, title: str, paragraphs: list[str]) -> dict:
+            """Generate a bounded plain-text PDF with supported Latin glyphs."""
+            return await asyncio.to_thread(artifacts.invoke, "pdf_create", {"path": path, "title": title, "paragraphs": paragraphs})
 
     inner = mcp.streamable_http_app()
     sdk_lifespan = inner.router.lifespan_context

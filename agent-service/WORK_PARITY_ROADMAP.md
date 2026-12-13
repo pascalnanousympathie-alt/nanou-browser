@@ -142,3 +142,13 @@ owner source remains 32 tools; installed preview was last verified at 25.
 Actual command/code execution, builds, runtime tests, Git operations,
 multi-connector orchestration and native document generation remain
 unimplemented. Do not deploy before the existing launch gates pass.
+
+## Native artifact follow-up
+
+See PUBLIC_ARTIFACTS.md. Four more optional sandbox tools generate
+bounded DOCX/XLSX/PPTX/PDF bytes with fixed native libraries. The
+fully composed development sandbox registers 28 tools (8 browser,
+8 workspace, 8 job/report, 4 native artifacts). The default
+sandbox and hosted owner preview remain unchanged. Real format
+round-trip tests were executed separately from synthetic MCP
+authorization/ledger tests. No cloud execution or public deployment.

@@ -1,0 +1,2 @@
+-r requirements-artifacts.txt
+pypdf==5.9.0
