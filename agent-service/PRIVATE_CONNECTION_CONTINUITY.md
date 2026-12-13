@@ -85,3 +85,16 @@ the session identity under its lock after URL validation. The existing
 private MCP candidate now declares 32 owner tools (25 + 7); the installed
 preview still declares 25 until an approved deployment and client rescan.
 This is not an arbitrary cloud terminal or a complete GPT Work replacement.
+
+## Packaged release validation
+
+The backported server imports advanced_navigation, so the previous owner
+Dockerfile was incomplete. Copy that exact module into the image. The
+private branch's CI builds the committed image without publishing it and
+checks the actual import offline. A separate Linux job runs the full
+private regression suite and an authenticated MCP initialization/list/call
+flow through real Chromium, a fixed synthetic page, form editing, tabs,
+viewport, screenshot, close and token disablement. This is a private QA
+fixture, not live hosting, external authenticated browser login, indefinite
+session survival or proof of safe arbitrary-code execution. No changes to
+production configuration or deployed services.

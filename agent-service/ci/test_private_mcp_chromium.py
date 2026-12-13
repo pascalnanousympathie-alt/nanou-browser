@@ -1,0 +1,140 @@
+"""Actual private MCP transport and Chromium; fixed synthetic origin fixture only.
+
+The URL/DNS guard remains in the execution path. Only a successful request
+to the fixture origin is intercepted and fulfilled, never sent to a third party.
+No user credentials, real forms, production data, or external writes.
+"""
+import json
+from base64 import b64decode
+from urllib.parse import urlsplit
+
+from starlette.testclient import TestClient
+import server
+
+ORIGIN = "https://example.org"
+KEY = "x" * 43
+OWNER = "synthetic-ci-admin-only"
+HTML = """<!doctype html><title>Nanou private QA</title>
+<body><h1>Nanou private QA</h1><label for="demo">Demo field</label>
+<input id="demo"><button id="demo-button" type="button"
+onclick="document.querySelector('#status').textContent='Clicked successfully'">
+Demo button</button><p id="status">Ready</p></body>"""
+
+
+class FixtureContinuation:
+    def __init__(self, route):
+        self.route = route
+        self.request = route.request
+
+    async def continue_(self):
+        if urlsplit(self.request.url).hostname == "example.org":
+            await self.route.fulfill(status=200, content_type="text/html", body=HTML)
+        else:
+            await self.route.abort("blockedbyclient")
+
+    async def abort(self, reason):
+        await self.route.abort(reason)
+
+
+class FixturePool(server.BrowserPool):
+    async def _guard_route(self, route):
+        await super()._guard_route(FixtureContinuation(route))
+
+
+def parse(response):
+    assert response.status_code == 200, response.status_code
+    if response.headers.get("content-type", "").startswith("text/event-stream"):
+        events = [json.loads(line[6:]) for line in response.text.splitlines()
+                  if line.startswith("data: ")]
+        assert events
+        return events[-1]
+    return response.json()
+
+
+def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
+    monkeypatch.setenv("NANOU_AGENT_API_KEY", OWNER)
+    monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "true")
+    monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN", KEY)
+    monkeypatch.delenv("NANOU_BROWSER_CDP_URL", raising=False)
+    monkeypatch.delenv("NANOU_DATABASE_URL", raising=False)
+    monkeypatch.setattr(server, "configured_oauth", lambda: None)
+    monkeypatch.setattr(server, "MAX_SESSIONS", 1)
+    pool = FixturePool()
+    monkeypatch.setattr(server, "pool", pool)
+    headers = {"Authorization": "Bearer " + KEY,
+               "Accept": "application/json, text/event-stream",
+               "MCP-Protocol-Version": "2025-03-26"}
+    counter = 0
+
+    with TestClient(server.app, base_url="https://private-browser.example.org") as c:
+        def rpc(method, params=None):
+            nonlocal counter
+            counter += 1
+            r = c.post("/mcp", headers=headers, json={
+                "jsonrpc": "2.0", "id": counter, "method": method, "params": params or {},
+            })
+            msg = parse(r)
+            assert msg.get("id") == counter and "error" not in msg, msg
+            return r, msg["result"]
+
+        def call(name, **arguments):
+            _, data = rpc("tools/call", {"name": name, "arguments": arguments})
+            assert not data.get("isError"), data
+            if "structuredContent" in data:
+                value = data["structuredContent"]
+                assert "error" not in value, value
+                return value
+            content = data.get("content", [])
+            if content and content[0].get("type") == "text":
+                value = json.loads(content[0]["text"])
+                assert "error" not in value, value
+                return value
+            return content
+
+        try:
+            assert c.get("/healthz").status_code == 200
+            assert c.post("/mcp", json={}).status_code == 401
+            assert c.post("/api/credentials/authorize", headers=headers, json={}).status_code == 401
+            initial, result = rpc("initialize", {
+                "protocolVersion": "2025-03-26", "capabilities": {},
+                "clientInfo": {"name": "private-ci", "version": "1"},
+            })
+            session_header = initial.headers.get("mcp-session-id")
+            if session_header:
+                headers["Mcp-Session-Id"] = session_header
+            headers["MCP-Protocol-Version"] = result["protocolVersion"]
+            r = c.post("/mcp", headers=headers, json={
+                "jsonrpc": "2.0", "method": "notifications/initialized",
+            })
+            assert r.status_code == 202
+            _, listed = rpc("tools/list")
+            names = {t["name"] for t in listed["tools"]}
+            assert len(names) == 32
+            assert {"browser_tab_create", "browser_tab_switch", "browser_open_ui",
+                    "browser_find_text", "browser_resize_viewport"} <= names
+            opened = call("browser_session_create", url=ORIGIN + "/")
+            sid = opened["session_id"]
+            assert opened["title"] == "Nanou private QA"
+            assert "Nanou private QA" in call("browser_snapshot", session_id=sid)["text"]
+            assert call("browser_fill", session_id=sid, target="css:#demo",
+                        value="synthetic value")["filled"]
+            call("browser_click", session_id=sid, target="css:#demo-button")
+            assert "Clicked successfully" in call("browser_snapshot", session_id=sid)["text"]
+            first = call("browser_tabs_list", session_id=sid)["tabs"][0]["tab_id"]
+            second = call("browser_tab_create", session_id=sid, url=ORIGIN + "/second")["tab_id"]
+            assert len(call("browser_tabs_list", session_id=sid)["tabs"]) == 2
+            assert call("browser_find_text", session_id=sid, query="Nanou private QA")["matches"] >= 1
+            call("browser_tab_switch", session_id=sid, tab_id=first)
+            assert call("browser_resize_viewport", session_id=sid, width=800, height=600)["width"] == 800
+            assert call("browser_reload", session_id=sid)["navigation"] == "fresh_get"
+            image = call("browser_screenshot", session_id=sid)
+            assert any(item.get("type") == "image" and
+                       b64decode(item["data"]).startswith(b"\x89PNG\r\n\x1a\n") for item in image)
+            assert call("browser_tab_close", session_id=sid, tab_id=second)["closed"]
+            assert call("browser_session_close", session_id=sid)["closed"]
+            # Existing session id cannot circumvent token revocation.
+            monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "false")
+            assert c.post("/mcp", headers=headers, json={}).status_code == 401
+        finally:
+            c.portal.call(pool.close_all)
+    assert not pool._sessions and pool._browser is None
