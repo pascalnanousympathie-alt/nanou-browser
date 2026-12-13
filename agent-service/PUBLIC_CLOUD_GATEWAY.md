@@ -49,9 +49,9 @@ review are remaining gates.
 ## Deployment prerequisites
 
 Use the dedicated Neon Free project/database nanou_browser_sandbox_cloud,
-not owner preview data. Apply 001, then 002 and 003. For 002 and 003, execute the entire SQL
+not owner preview data. Apply migrations 001 through 005 in order. For function migrations, execute the entire SQL
 file in a transaction; do not split the PL/pgSQL function at semicolons.
-Use a separate login named nanou_cloud_gateway. Grant only USAGE on
+Use the API-managed login nanou_cloud_gateway_runtime described below. Grant only USAGE on
 nanou_browser_sandbox and EXECUTE on reserve_cloud_budgeted_attempt(TEXT,TEXT,UUID,TEXT,UUID);
 do not grant table reads/writes, schema CREATE, membership in admin roles
 or the database owner password. The reservation wrapper uses SECURITY DEFINER with a
@@ -147,3 +147,41 @@ compiled JS modules and a commit/hash manifest as a one-day CI artifact.
 No credentials, source maps, generated provider configuration, deployment
 or production promotion is included. Use exact artifact identity and verify
 all module digests before preparing a separate, closed sandbox upload.
+
+## API-managed role fix and runtime smoke (migration 005)
+
+A PostgreSQL-created NOLOGIN role is not a suitable password-provisioning
+target for the Neon API. Leave nanou_cloud_gateway NOLOGIN. Create
+nanou_gateway_login_scope as an empty schema; the two new API-managed
+roles must use access=read_only, schemas=[nanou_gateway_login_scope],
+and the exact dedicated database. Never put data or other objects in
+that schema. Use migration 005 to grant the runtime only EXECUTE on
+reserve_cloud_budgeted_attempt and the separate publisher only EXECUTE
+on publish_cloud_budget_snapshot. Verify no neon_superuser membership,
+no application table privileges, no schema/database CREATE and no
+cross-role function privileges before delivering credentials. The
+Worker validates the new exact TLS DSN role nanou_cloud_gateway_runtime.
+The old role stays disabled and is not a fallback.
+
+The optional operator command npm run refresh-budget runs once, not a
+continuous poller. Inject NANOU_CF_ACCOUNT_TAG, NANOU_PLAN_ATTESTATION
+(the original account-bound JSON attestation), NANOU_BUDGET_PUBLISHER_DSN,
+and an officially authorized Account Analytics Read-only token
+NANOU_BUDGET_ANALYTICS_TOKEN through a host secret store. With the existing
+MCP, read GraphQL and publish as the dedicated publisher without creating
+a new token. A standalone command still needs its own authorized Analytics
+credential; no access to the internal Agent Lee tool is assumed. A fully
+automatic plan proof needs an independent supported plan source.
+Do not renew a Lee timestamp by reading Analytics. Polling Neon on a
+15-minute lease can consume Free compute while idle, so prefer on-demand
+refresh and let leases expire when unused.
+
+The separate operator-triggered NanouRuntimeSmokeWorkflow is disabled by
+default and has no schedule or public endpoint. It performs only fixed
+synthetic HMAC authentication, one metered AI call, replay rejection,
+and one pure child workflow through the real gateway handler. The
+instance ID deterministically determines reservation IDs, so a replay
+cannot spend the same reservation twice. Enable it only for a verified
+isolated smoke, then close its flags again. No user credentials, URLs
+or user data are accepted. A successful internal smoke is not a public
+MCP OAuth end-to-end test.

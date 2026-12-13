@@ -70,7 +70,7 @@ jobs:
       - name: JavaScript panel regression
         run: node --test agent-service/tests/browser_ui.test.cjs
       - name: Cloud gateway regression
-        run: node --test agent-service/cloud_gateway/handler.test.mjs agent-service/cloud_gateway/budget_preflight.test.mjs
+        run: node --test agent-service/cloud_gateway/handler.test.mjs agent-service/cloud_gateway/budget_preflight.test.mjs agent-service/cloud_gateway/runtime_config.test.mjs agent-service/cloud_gateway/budget_refresh.test.mjs
 
 
   chromium:

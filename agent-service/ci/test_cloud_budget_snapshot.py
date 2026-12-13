@@ -116,3 +116,17 @@ def test_control_plane_monotonic_refresh_and_role_isolation(dsn):
         assert c.execute("""SELECT has_function_privilege(current_user,
             'nanou_browser_sandbox.publish_cloud_budget_snapshot(text,text,timestamptz,timestamptz,bigint,numeric,bigint)','EXECUTE')""").fetchone()[0] is False
         c.rollback()
+
+def test_api_managed_role_grant_separation(dsn):
+    with psycopg.connect(dsn) as c:
+        c.execute("CREATE ROLE nanou_cloud_gateway_runtime LOGIN")
+        c.execute("CREATE ROLE nanou_cloud_budget_publisher LOGIN")
+        c.execute((BASE/"005_cloud_runtime_roles.sql").read_text())
+        for role,allowed,denied in (
+            ("nanou_cloud_gateway_runtime","reserve_cloud_budgeted_attempt(text,text,uuid,text,uuid)","publish_cloud_budget_snapshot(text,text,timestamptz,timestamptz,bigint,numeric,bigint)"),
+            ("nanou_cloud_budget_publisher","publish_cloud_budget_snapshot(text,text,timestamptz,timestamptz,bigint,numeric,bigint)","reserve_cloud_budgeted_attempt(text,text,uuid,text,uuid)")
+        ):
+            assert c.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",(role,"nanou_browser_sandbox."+allowed)).fetchone()[0] is True
+            assert c.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",(role,"nanou_browser_sandbox."+denied)).fetchone()[0] is False
+            assert c.execute("SELECT has_table_privilege(%s,'nanou_browser_sandbox.accounts','SELECT')",(role,)).fetchone()[0] is False
+        c.rollback()

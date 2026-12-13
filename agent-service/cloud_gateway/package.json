@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test handler.test.mjs budget_preflight.test.mjs",
+    "test": "node --test handler.test.mjs budget_preflight.test.mjs runtime_config.test.mjs budget_refresh.test.mjs",
+    "refresh-budget": "node refresh_budget_cli.mjs",
     "build": "cf build"
   },
   "dependencies": {

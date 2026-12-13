@@ -2,13 +2,10 @@ import {neon} from "@neondatabase/serverless";
 import {WorkflowEntrypoint} from "cloudflare:workers";
 import {createHandler} from "./handler.mjs";
 import {executeProbe} from "./providers.mjs";
+import {dedicatedDsn,gatewayBindings} from "./runtime_config.mjs";
+import {runGatewaySmoke} from "./runtime_smoke.mjs";
 async function reserve(env,p){
-  const dsn=new URL(env.NANOU_PUBLIC_DATABASE_URL);
-  if(dsn.protocol!=="postgresql:"||dsn.pathname!=="/nanou_browser_sandbox_cloud"||
-     dsn.username!=="nanou_cloud_gateway"||
-     !dsn.hostname.endsWith(".neon.tech")||dsn.searchParams.get("sslmode")!=="require")
-    throw Error("Invalid dedicated database");
-  const sql=neon(env.NANOU_PUBLIC_DATABASE_URL);
+  const sql=neon(dedicatedDsn(env.NANOU_PUBLIC_DATABASE_URL,"nanou_cloud_gateway_runtime"));
   const rows=await sql.query("SELECT nanou_browser_sandbox.reserve_cloud_budgeted_attempt($1::text,$2::text,$3::uuid,$4::text,$5::uuid) AS result",[env.NANOU_CF_ACCOUNT_TAG,p.account,p.request_id,p.operation,p.target]);
   return rows[0]?.result;
 }
@@ -19,16 +16,21 @@ export class NanouProbeWorkflow extends WorkflowEntrypoint{
     return await step.do("complete",async()=>({passed:a.valid}));
   }
 }
+function handlerFor(bindings){
+  return request=>createHandler({reserve,execute:(env,p)=>executeProbe(env,p)})(request,bindings);
+}
+export class NanouRuntimeSmokeWorkflow extends WorkflowEntrypoint{
+  async run(event,step){
+    if(this.env.NANOU_SMOKE_ENABLED!=="true"||event.payload?.version!==1)
+      throw Error("Smoke disabled");
+    const bindings=gatewayBindings(this.env);
+    return await step.do("fixed-gateway-smoke",{
+      retries:{limit:0,delay:"1 second",backoff:"constant"},timeout:"1 minute"
+    },()=>runGatewaySmoke({handler:handlerFor(bindings),bindings,instanceId:event.instanceId}));
+  }
+}
 export default {
   async fetch(request,env,ctx) {
-    return createHandler({reserve,execute:(bindings,p)=>executeProbe(bindings,p)})(
-      request,{
-        NANOU_FREE_PLAN_VERIFIED:env.NANOU_FREE_PLAN_VERIFIED,
-        NANOU_CF_ACCOUNT_TAG:env.NANOU_CF_ACCOUNT_TAG,
-        NANOU_BROWSER_PROBE_ENABLED:env.NANOU_BROWSER_PROBE_ENABLED,
-        NANOU_GATEWAY_SECRET:env.NANOU_GATEWAY_SECRET,
-        NANOU_PUBLIC_DATABASE_URL:env.NANOU_PUBLIC_DATABASE_URL,
-        AI:env.AI,BROWSER:env.BROWSER,PROBE_WORKFLOW:ctx.exports.NanouProbeWorkflow
-      });
+    return handlerFor(gatewayBindings(env,ctx))(request);
   }
 };
