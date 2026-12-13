@@ -133,3 +133,11 @@ jobs:
           npm test
           npm run build
           test -s .cloudflare/output/v1/config.json
+          python3 export_ci_bundle.py "$RUNNER_TEMP/nanou-gateway-bundle" "$GITHUB_SHA"
+      - name: Save bounded public-source gateway bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nanou-gateway-build
+          path: ${{ runner.temp }}/nanou-gateway-bundle/
+          retention-days: 1
+          if-no-files-found: error

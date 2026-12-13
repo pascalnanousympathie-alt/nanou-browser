@@ -121,3 +121,29 @@ refresh via an authorized control plane (or a time-limited manual smoke
 lease); secure credential provisioning for the NOLOGIN Neon gateway role;
 real native binding smoke; live public OAuth/MCP. Analytics may lag; the
 platform's actual Free entitlement is the primary cost protection.
+
+## Agent Lee handoff and trusted refresh (migration 004)
+
+Agent Lee reported a resolved Free tier from its internal getAccountEntitlements
+tool; this is not a documented REST plan endpoint. A report provided by the
+authorized operator is recorded as agent_lee_attested, with the original
+UTC observation timestamp, not verified_entitlement. The source expires
+under the existing 24-hour plan lease. Never renew its timestamp by merely
+refreshing usage. No production cost guarantee follows from a report or
+GraphQL telemetry alone. Do not intentionally exhaust quota as a test.
+
+Migration 004 adds publish_cloud_budget_snapshot, available to the schema
+owner (or an explicitly approved dedicated control-plane role) only.
+Call it from the trusted control plane with the original plan source/time,
+exact account, fresh same-day Analytics observation and validated totals.
+It rejects stale, future, cross-account or reordered observations and keeps
+same-day counters nondecreasing. The gateway cannot publish evidence.
+Only a real current plan source and a separately authorized recurring
+Analytics reader can keep the lease fresh automatically. The current MCP
+session can refresh on demand; it is not a continuously running service.
+
+The public Linux cloud-build job exports at most 1 MiB of public-source
+compiled JS modules and a commit/hash manifest as a one-day CI artifact.
+No credentials, source maps, generated provider configuration, deployment
+or production promotion is included. Use exact artifact identity and verify
+all module digests before preparing a separate, closed sandbox upload.

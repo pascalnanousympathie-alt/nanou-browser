@@ -34,3 +34,10 @@ test("partial, malformed or failed analytics cannot establish a budget observati
     assert.throws(()=>usageFromGraphQL(r));
   }
 });
+
+test("Agent Lee attestation is explicit, time-bounded and never inferred from entitlements",()=>{
+  const s=createSnapshot({...fixture,plan:{...plan,source:"agent_lee_attested"}});
+  assert.equal(s.plan_source,"agent_lee_attested");
+  assert.equal(s.plan_verified_at,new Date(plan.verified_at).toISOString());
+  assert.throws(()=>createSnapshot({...fixture,plan:{tier:"free",resolved:true,capabilities:[]}}));
+});

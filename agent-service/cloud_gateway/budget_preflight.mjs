@@ -36,7 +36,7 @@ export function createSnapshot({account,plan,analytics,queriedDay,now=new Date()
   // Never infer Free from [] or "standard". The trusted control plane must
   // independently attest a specific resolved plan for the exact account.
   if(!plan||plan.account!==account||plan.tier!=="free"||plan.resolved!==true||
-     !["verified_dashboard","verified_entitlement"].includes(plan.source))
+     !["verified_dashboard","verified_entitlement","agent_lee_attested"].includes(plan.source))
     throw Error("Free plan not verified");
   const verified=new Date(plan.verified_at);
   if(!Number.isFinite(+verified)||+verified>+now||+now-(+verified)>24*60*60*1000)

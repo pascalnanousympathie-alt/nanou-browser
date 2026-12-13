@@ -20,7 +20,7 @@ def dsn():
     assert cfg["dbname"]=="nanou_browser_sandbox_test"
     with psycopg.connect(value) as c:
         c.execute("CREATE SCHEMA IF NOT EXISTS nanou_browser_sandbox")
-        for f in ("001_sandbox_ledger.sql","002_cloud_budget.sql","003_cloud_budget_snapshot.sql"):
+        for f in ("001_sandbox_ledger.sql","002_cloud_budget.sql","003_cloud_budget_snapshot.sql","004_cloud_budget_refresh.sql"):
             c.execute((BASE/f).read_text())
     return value
 
@@ -89,4 +89,30 @@ def test_gateway_cannot_bypass_snapshot_or_write_metrics(dsn):
         assert c.execute("SELECT has_table_privilege(current_user,'nanou_browser_sandbox.cloud_budget_snapshot','UPDATE')").fetchone()[0] is False
         assert c.execute("SELECT has_table_privilege(current_user,'nanou_browser_sandbox.cloud_budget_snapshot','SELECT')").fetchone()[0] is False
         assert reserve(c)=="reserved"
+        c.rollback()
+
+def test_control_plane_monotonic_refresh_and_role_isolation(dsn):
+    with psycopg.connect(dsn) as c:
+        def publish(observed,plan_time,tag=ACCOUNT,workers=10,neurons=2,browser=100):
+            return c.execute("""SELECT nanou_browser_sandbox.publish_cloud_budget_snapshot(
+                %s,'agent_lee_attested',%s,%s,%s,%s,%s)""",
+                (tag,plan_time,observed,workers,neurons,browser)).fetchone()[0]
+        from datetime import timedelta, timezone
+        now=c.execute("SELECT statement_timestamp()").fetchone()[0]
+        midnight=now.astimezone(timezone.utc).replace(hour=0,minute=0,second=0,microsecond=0)
+        if now-midnight<timedelta(seconds=1):
+            c.execute("SELECT pg_sleep(1)")
+            now=c.execute("SELECT statement_timestamp()").fetchone()[0]
+        obs=now-timedelta(milliseconds=500)
+        assert publish(obs,obs-timedelta(minutes=1))=="published"
+        assert publish(obs,obs-timedelta(minutes=1))=="out_of_order_or_wrong_account"
+        assert publish(now,obs-timedelta(minutes=1),tag="cd"*16)=="out_of_order_or_wrong_account"
+        assert publish(now,obs-timedelta(minutes=1),workers=1,neurons=1,browser=0)=="published"
+        assert c.execute("SELECT workers_requests,ai_neurons,browser_ms FROM nanou_browser_sandbox.cloud_budget_snapshot").fetchone()==(10,2,100)
+        assert publish(now,now-timedelta(hours=25))=="invalid_or_stale"
+        c.execute("CREATE ROLE nanou_cloud_gateway NOLOGIN")
+        c.execute("GRANT USAGE ON SCHEMA nanou_browser_sandbox TO nanou_cloud_gateway")
+        c.execute("SET LOCAL ROLE nanou_cloud_gateway")
+        assert c.execute("""SELECT has_function_privilege(current_user,
+            'nanou_browser_sandbox.publish_cloud_budget_snapshot(text,text,timestamptz,timestamptz,bigint,numeric,bigint)','EXECUTE')""").fetchone()[0] is False
         c.rollback()
