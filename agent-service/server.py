@@ -1066,6 +1066,54 @@ async def _execute_agent_tool(session_id: str | None, name: str, arguments: dict
     return {"error": "Unsupported browser action."}
 
 
+def _agent_observation_ok(name: str, arguments: dict[str, Any], result: Any) -> bool:
+    """Validate observation shape before the model may cite it as evidence.
+
+    This does not independently prove that the user's goal was satisfied.
+    """
+    if (not isinstance(result, dict) or not result or result.get("blocked")
+            or "error" in result or result.get("ok") is False or result.get("closed") is True):
+        return False
+
+    def nonempty(value: Any) -> bool:
+        return isinstance(value, str) and bool(value.strip())
+
+    def web_url(value: Any) -> bool:
+        return nonempty(value) and value.startswith(("https://", "http://"))
+
+    def page_ok(page: Any) -> bool:
+        if not isinstance(page, dict) or "error" in page or not web_url(page.get("url")):
+            return False
+        content = page.get("content")
+        links = page.get("links")
+        return (isinstance(page.get("title"), str) and isinstance(content, str)
+                and isinstance(links, list)
+                and all(isinstance(link, dict) and web_url(link.get("url"))
+                        for link in links)
+                and (bool(content.strip()) or bool(links)))
+
+    if name == "search":
+        rows = result.get("results")
+        count = result.get("result_count")
+        return (type(count) is int and isinstance(rows, list)
+                and 1 <= count == len(rows) <= 10
+                and all(isinstance(row, dict) and "error" not in row
+                        and nonempty(row.get("title")) and web_url(row.get("url"))
+                        for row in rows))
+    if name == "fetch":
+        return page_ok(result)
+    if name == "fetch_many":
+        rows = result.get("pages")
+        requested = result.get("requested_count")
+        success = result.get("success_count")
+        urls = arguments.get("urls")
+        return (type(requested) is int and type(success) is int
+                and isinstance(urls, list) and isinstance(rows, list)
+                and 1 <= requested == success == len(rows) == len(urls) <= 10
+                and all(page_ok(row) for row in rows))
+    return True
+
+
 async def _run_autonomous(goal: str, start_url: str | None, session_id: str | None, max_steps: int) -> dict[str, Any]:
     if not _model_key():
         raise RuntimeError(
@@ -1160,15 +1208,7 @@ async def _run_autonomous(goal: str, start_url: str | None, session_id: str | No
                     else:
                         result=await _execute_agent_tool(session_id,name,arguments)
                     human_block=bool(isinstance(result,dict) and result.get("blocked"))
-                    ok=bool(isinstance(result,dict) and result and not human_block and
-                            not result.get("error") and result.get("ok") is not False)
-                    if name=="fetch_many" and isinstance(result,dict):
-                        rows=result.get("pages")
-                        requested=result.get("requested_count")
-                        success=result.get("success_count")
-                        ok=ok and type(requested) is int and type(success) is int and (
-                            isinstance(rows,list) and 1<=requested==success==len(rows)<=10
-                            and all(isinstance(row,dict) and "error" not in row for row in rows))
+                    ok=_agent_observation_ok(name, arguments, result)
                     payload=json.dumps(result,ensure_ascii=False,default=str)[:8000]
                     trace.append({"step":index,"tool":name,"ok":ok,
                                   "summary":"Human action required." if human_block else "Tool observation returned." if ok else "Tool failed."})

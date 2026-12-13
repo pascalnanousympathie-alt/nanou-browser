@@ -31,7 +31,7 @@ def install(monkeypatch, responses):
     observed=[]
     async def execute(session_id,name,args):
         observed.append((session_id,name,args))
-        return {"results":[{"title":"Synthetic source"}]}
+        return {"results":[{"title":"Synthetic source","url":"https://example.org/"}],"result_count":1}
     monkeypatch.setattr(server,"_execute_agent_tool",execute)
     return model,observed,calls
 
@@ -98,7 +98,9 @@ def test_model_client_closed_on_cancellation(monkeypatch):
 
 def test_batch_fetch_requires_actual_complete_page_results(monkeypatch):
     for pages,success,expected in [
-        ([{"url":"https://example.org/","text":"Synthetic"}],1,"completed"),
+        ([{"url":"https://example.org/","title":"Example","content":"Synthetic","links":[]}],1,"completed"),
+        ([{}],1,"interrupted"),
+        ([{"url":"https://example.org/","title":"Example"}],1,"interrupted"),
         ([{"url":"https://example.org/","error":"unavailable"}],0,"interrupted"),
         ([{"url":"https://example.org/","error":""}],1,"interrupted"),
     ]:
@@ -134,3 +136,56 @@ def test_first_navigation_creates_session_only_when_needed(monkeypatch):
     assert created==["https://example.org/"]
     assert observed[0][0]=="synthetic-session"
     assert model.closed
+
+
+def test_search_evidence_rejects_empty_malformed_and_mismatched_results(monkeypatch):
+    for observation in [
+        {"results": [], "result_count": 0},
+        {"results": [{}], "result_count": 1},
+        {"results": [{"title":"Example","url":"https://example.org/"}], "result_count": 2},
+        {"results": [{"title":"Example","url":"https://example.org/"}], "result_count": True},
+        {"results": [{"title":"Example","url":"https://example.org/"}], "result_count": 1, "error": ""},
+    ]:
+        model,_,_=install(monkeypatch,[
+            message(action("search",query="Example")),
+            message(action("finish_task",outcome="completed",answer="Found source.",evidence_steps=[1])),
+        ])
+        async def execute(*args):
+            return observation
+        monkeypatch.setattr(server,"_execute_agent_tool",execute)
+        result=asyncio.run(server._run_autonomous("Research a source",None,None,2))
+        assert result["status"]=="interrupted"
+        assert result["reason"]=="invalid_completion_evidence"
+        assert not result["trace"][0]["ok"]
+        assert model.closed
+
+
+def test_fetch_evidence_requires_page_extraction_contract(monkeypatch):
+    for observation,expected in [
+        ({"url":"https://example.org/","title":"Example","content":"Visible text","links":[]},"completed"),
+        ({"url":"https://example.org/","title":"Example"},"interrupted"),
+        ({"url":"https://example.org/","title":"Example","content":"","links":[]},"interrupted"),
+        ({"url":"https://example.org/","title":"Example","content":"","links":[{"text":"Link","url":"https://example.org/a"}]},"completed"),
+    ]:
+        model,_,_=install(monkeypatch,[
+            message(action("fetch",url="https://example.org/")),
+            message(action("finish_task",outcome="completed",answer="Read source.",evidence_steps=[1])),
+        ])
+        async def execute(*args):
+            return observation
+        monkeypatch.setattr(server,"_execute_agent_tool",execute)
+        result=asyncio.run(server._run_autonomous("Read a public source",None,None,2))
+        assert result["status"]==expected
+        assert model.closed
+
+
+def test_batch_fetch_evidence_matches_requested_url_count():
+    page={"url":"https://example.org/","title":"Example","content":"Synthetic","links":[]}
+    assert not server._agent_observation_ok(
+        "fetch_many", {"urls":["https://example.org/","https://example.net/"]},
+        {"requested_count":1,"success_count":1,"pages":[page]},
+    )
+    assert server._agent_observation_ok(
+        "fetch_many", {"urls":["https://example.org/"]},
+        {"requested_count":1,"success_count":1,"pages":[page]},
+    )
