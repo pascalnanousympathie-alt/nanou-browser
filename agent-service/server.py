@@ -1806,17 +1806,32 @@ class BearerGuard:
             )
             await response(scope, receive, send)
             return
-        headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in scope.get("headers", [])}
-        provided = headers.get("authorization", "")
-        wanted = "Bearer " + expected
+        authorization = [value for key, value in scope.get("headers", [])
+                         if key.lower() == b"authorization"]
+        # Reject ambiguous header sets; comparisons use bytes so malformed
+        # non-ASCII credentials fail closed instead of raising TypeError.
+        provided = authorization[0] if len(authorization) == 1 else b""
+        wanted = ("Bearer " + expected).encode("utf-8")
+        private = os.environ.get("NANOU_PRIVATE_MCP_TOKEN", "")
+        # Optional, revocable, opaque credential for a private owner connection.
+        # This is not an OAuth access token and has no REST-admin privileges.
+        private_enabled = (
+            os.environ.get("NANOU_PRIVATE_MCP_TOKEN_ENABLED") == "true"
+            and re.fullmatch(r"[A-Za-z0-9_-]{43,128}", private) is not None
+            and not hmac.compare_digest(private.encode("ascii"), expected.encode("utf-8"))
+        )
+        if (is_mcp and private_enabled and
+                hmac.compare_digest(provided, ("Bearer " + private).encode("ascii"))):
+            await self.inner(scope, receive, send)
+            return
         # Static owner token retains the existing admin access. A narrowly
         # scoped OAuth token is valid ONLY for MCP, never REST owner approvals.
         if hmac.compare_digest(provided, wanted):
             await self.inner(scope, receive, send)
             return
         if (
-            is_mcp and oauth is not None and provided.startswith("Bearer ")
-            and await oauth.verify(provided[7:])
+            is_mcp and oauth is not None and provided.startswith(b"Bearer ")
+            and provided[7:].isascii() and await oauth.verify(provided[7:].decode("ascii"))
         ):
             await self.inner(scope, receive, send)
             return

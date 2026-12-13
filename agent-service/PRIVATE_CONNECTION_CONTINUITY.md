@@ -48,3 +48,27 @@ References:
 - https://auth0.com/blog/secure-and-deploy-remote-mcp-servers-with-auth0-and-cloudflare/
 - https://render.com/docs/free
 - https://help.openai.com/en/articles/20001280-using-cloud-browser-in-chatgpt
+
+## Owner-only opaque API-key alternative
+
+The private-preview candidate optionally accepts a separate high-entropy
+opaque API token on the exact /mcp route, not an everlasting OAuth JWT.
+NANOU_PRIVATE_MCP_TOKEN_ENABLED must be exactly true and the separate
+NANOU_PRIVATE_MCP_TOKEN must be a 43-128 character URL-safe token generated
+with a cryptographic RNG (at least 32 random bytes), stored only in the
+hosting secret manager. It must not equal the existing REST owner key.
+Do not put it in source, logs, URLs or chat. By default it is disabled.
+The token remains valid until the operator disables, removes or rotates it;
+OAuth signature, expiry, client and identity checks remain unchanged.
+A valid existing owner service configuration is still mandatory. The token
+never authorizes REST credential approvals, admin routes, or any new tool.
+Reject duplicate Authorization headers and malformed non-ASCII credentials.
+
+Only configure a distinct private API-key connection through the official
+ChatGPT UI if that connection type is supported. Do not alter the existing
+OAuth connection or reuse the privileged owner key as this token. The host
+may still require reconnection; no server code can override its policy.
+The stable original private service is not changed. Deploy only after
+private-auth CI and explicit approval of the target. Review MCP tool-level
+permissions before attaching this connection. Revocation must be tested.
+No public release, arbitrary execution worker or payment changes.
