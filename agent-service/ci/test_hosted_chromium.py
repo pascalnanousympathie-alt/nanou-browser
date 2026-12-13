@@ -167,3 +167,62 @@ def test_actual_mcp_human_profile_roundtrip(tmp_path, verifier, keys):
         assert revoked.status_code == 200 and not store.list_metadata(context("user-a"))
         assert call(c, b, "browser_session_close", session_id=other)["closed"]
     assert all(pool._browser is None for pool in pools)
+
+
+def test_real_browser_native_document_generalist_mission(tmp_path, verifier, keys):
+    """Real browser, native DOCX, durable journal and exact MCP checks in one mission."""
+    from io import BytesIO
+    from uuid import uuid4
+    from docx import Document
+    from public_artifacts import NativeArtifactEngine
+    from test_generalist_missions import step, ref
+
+    ledger = SandboxLedger(tmp_path / "hosted-mission.sqlite", pro_price_mga=25000)
+    workspace = SandboxWorkspace(ledger)
+    owner = context("user-a")
+    workspace.human_grant(owner)
+    pools = []
+    def factory():
+        pool = FixturePool(frozenset({ORIGIN}))
+        pools.append(pool)
+        return pool
+
+    engine = NativeArtifactEngine(workspace)
+    app, _, _ = create_public_mcp_app(
+        verifier, SandboxTenantGate(ledger), factory, owner_settings=OWNER_CONFIG,
+        workspace=workspace, artifacts=engine, generalist=True)
+    a, b = issue(keys, "user-a"), issue(keys, "user-b")
+    rid = str(uuid4())
+    steps = [
+        step("open", "browser_session_create", {"url": ORIGIN + "/"}),
+        step("inspect", "browser_snapshot", {"session_id": ref("open", "session_id")}, ["open"]),
+        step("write", "file_create", {"path": "note.txt", "text": "Synthetic evidence"}),
+        step("check", "file_read", {"path": "note.txt", "offset": 0}, ["write"],
+             {"sha256": ref("write", "sha256"), "text_characters": 18}),
+        step("report", "document_create", {"path": "report.docx", "title": "CI mission",
+             "paragraphs": ["Synthetic evidence"]}, ["inspect", "check"]),
+        step("verify", "file_info", {"path": "report.docx"}, ["report"],
+             {"sha256": ref("report", "sha256"), "text": False}),
+        step("close", "browser_session_close", {"session_id": ref("open", "session_id")},
+             ["open"], {"closed": True, "ownership_cleanup_pending": False}),
+    ]
+    args = {"goal": "Inspect a synthetic page and generate a verified report",
+            "request_id": rid, "steps": steps}
+    try:
+        with TestClient(app, base_url=MCP_ORIGIN) as client:
+            result = call(client, a, "mission_run", **args)
+            assert result["status"] == "completed", result
+            assert all(row["status"] == "passed" for row in result["steps"])
+            assert call(client, a, "mission_status", mission_id=rid)["status"] == "completed"
+            assert "error" in call(client, b, "mission_status", mission_id=rid)
+            credits = used(ledger, "user-a")
+            assert credits == 6
+            assert call(client, a, "mission_run", **args)["replayed"]
+            assert used(ledger, "user-a") == credits
+        data = workspace.human_download(owner, "report.docx")[1]
+        assert Document(BytesIO(data)).paragraphs[0].text == "CI mission"
+        assert pools and all(pool._browser is None for pool in pools)
+    finally:
+        for item in workspace.human_list(owner)["files"]:
+            workspace.human_remove(owner, item["path"], item["revision"])
+        workspace.human_revoke(owner)
