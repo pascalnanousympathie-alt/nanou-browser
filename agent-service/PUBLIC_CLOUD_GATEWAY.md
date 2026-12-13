@@ -38,7 +38,7 @@ about other services sharing the Cloudflare account. Browser usage is a
 one-shot fixed synthetic HTML screenshot with JavaScript and outbound
 requests disabled and short timeouts. It returns PNG length/fixture only;
 the AI probe is one fixed eight-output-token instruction using the
-free-eligible Llama 3.2 1B model. The workflow has two pure steps, no
+Llama 3.1 8B fast model. The workflow has two pure steps, no
 provider invocations, sleeps, schedules, or external writes. No agent can
 choose the model or execute a provider operation inside a workflow.
 Do not increase quotas without capacity and billing review. Reservation
@@ -192,3 +192,13 @@ string {"version":1} or the equivalent one-field object; it rejects
 all other inputs. The smoke flag check and payload check report distinct,
 sanitized errors. A failed smoke must restore the closed version and
 must never be retried without checking actual provider/ledger evidence.
+
+Model lifecycle correction (2026-12-13): the private smoke reached the
+real Neon reservation and returned a provider 502. Cloudflare's Nov 5
+2026 changelog confirms Llama 3.2 1B stopped returning responses on
+Nov 20 2026. The fixed diagnostic now uses the documented active
+@cf/meta/llama-3.1-8b-instruct-fast model, with the same 8-output-token
+bound and no fallback. A provider failure remains a consumed attempt;
+never refund or replay it automatically. The closed deployment remains
+the default.
+https://developers.cloudflare.com/changelog/post/2026-11-05-planned-model-deprecations/

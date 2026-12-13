@@ -84,7 +84,7 @@ class CloudSandboxClient:
             data = result["result"]
             if not isinstance(data, dict):
                 raise ValueError("Invalid response.")
-            if operation == "ai" and data == {"passed": True, "model": "@cf/meta/llama-3.2-1b-instruct"}:
+            if operation == "ai" and data == {"passed": True, "model": "@cf/meta/llama-3.1-8b-instruct-fast"}:
                 return {"passed": True, "model": data["model"]}
             if operation == "browser" and (set(data) == {"passed","fixture","png_bytes"}
                     and data["passed"] is True and data["fixture"] == "nanou-cloud-sandbox"

@@ -1,12 +1,12 @@
 import {workflowId} from "./handler.mjs";
-export const MODEL="@cf/meta/llama-3.2-1b-instruct";
+export const MODEL="@cf/meta/llama-3.1-8b-instruct-fast";
 export const SYNTHETIC_HTML="<!doctype html><html><head><title>Nanou synthetic cloud</title></head><body><h1>Nanou browser probe</h1></body></html>";
 const STATES=new Set(["queued","running","paused","errored","terminated","complete","waiting","waitingForPause","unknown"]);
 export async function executeProbe(env,p){
   if(p.operation==="ai"){
     const r=await env.AI.run(MODEL,{messages:[{role:"user",content:"Reply with exactly the word OK."}],max_tokens:8,temperature:0});
     const text=r?.response??r?.choices?.[0]?.message?.content;
-    if(typeof text!=="string"||text.trim().toUpperCase()!=="OK")throw Error("AI response");
+    if(typeof text!=="string"||!/^OK\.?$/i.test(text.trim()))throw Error("AI response");
     return {passed:true,model:MODEL};
   }
   if(p.operation==="workflow"){

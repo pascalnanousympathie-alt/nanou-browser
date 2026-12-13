@@ -82,3 +82,14 @@ test("browser is disabled before reservation and budget evidence is fail closed"
   assert.equal((await f(await request(args("browser")),{...env,NANOU_BROWSER_PROBE_ENABLED:"true"})).status,503);
   assert.equal(calls,2);
 });
+
+test("active Llama fast model and strict bounded diagnostic response",async()=>{
+  assert.equal(MODEL,"@cf/meta/llama-3.1-8b-instruct-fast");
+  for(const response of ["OK","OK."]){
+    const r=await executeProbe({AI:{run:async(model,input)=>{
+      assert.equal(model,MODEL);assert.equal(input.max_tokens,8);return {response};
+    }}},args("ai"));
+    assert.deepEqual(r,{passed:true,model:MODEL});
+  }
+  await assert.rejects(executeProbe({AI:{run:async()=>({response:"OK and more"})}},args("ai")));
+});

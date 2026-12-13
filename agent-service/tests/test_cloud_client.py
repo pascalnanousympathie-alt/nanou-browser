@@ -26,7 +26,7 @@ def test_cloud_mcp_verified_identity_hmac_and_no_owner_fallback(tmp_path,verifie
         assert r.headers["x-nanou-signature"]==hmac.new(bytes.fromhex(KEY),r.content,hashlib.sha256).hexdigest()
         p=json.loads(r.content)
         calls.append(p)
-        responses={"ai":{"passed":True,"model":"@cf/meta/llama-3.2-1b-instruct"},
+        responses={"ai":{"passed":True,"model":"@cf/meta/llama-3.1-8b-instruct-fast"},
                    "browser":{"passed":True,"fixture":"nanou-cloud-sandbox","png_bytes":100},
                    "workflow":{"accepted":True},"workflow_status":{"status":"complete"}}
         return httpx.Response(200,json={"request_id":p["request_id"],"operation":p["operation"],"result":responses[p["operation"]]})
