@@ -29,11 +29,16 @@ def test_authenticated_recovery_is_idempotent_with_later_signed_callback(ledger,
     assert first["sandbox"] and first["plan"] == "pro" and not first["duplicate"]
     assert second["duplicate"] and first["pro_until"] == second["pro_until"]
     assert ledger.usage(B, NOW)["plan"] == "free"
+    with ledger._transaction() as db:
+        assert db.execute("SELECT 1 FROM sandbox_verified_callbacks WHERE reference=?", (order["reference"],)).fetchone() is None
     app = create_sandbox_webhook(ledger, KEY, SECRET, sandbox_shop_verified=True, clock=lambda: NOW)
     raw = json.dumps(callback).encode()
     response = post(app, raw, signed(raw))
     assert response.status_code == 200 and response.json() == {"ok": True}
     assert ledger.usage(A, NOW)["pro_until"] == first["pro_until"]
+    assert post(app, raw, signed(raw)).status_code == 200
+    with ledger._transaction() as db:
+        assert db.execute("SELECT count(*) FROM sandbox_verified_callbacks WHERE reference=?", (order["reference"],)).fetchone()[0] == 1
 
 
 @pytest.mark.parametrize("field,value", [
@@ -118,3 +123,16 @@ def test_webhook_refuses_unverified_shop_or_missing_secret(ledger):
         create_sandbox_webhook(ledger, KEY, SECRET)
     with pytest.raises(ValueError):
         create_sandbox_webhook(ledger, KEY, "", sandbox_shop_verified=True)
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_transient_readback_not_acknowledged_as_success(ledger, monkeypatch, status):
+    order, active = claimed(ledger)
+    callback, rb = paid(order, active)
+    fake_client(monkeypatch, lambda req: httpx.Response(status, stream=httpx.ByteStream(b"{}")))
+    app = create_sandbox_webhook(ledger, KEY, SECRET, sandbox_shop_verified=True, clock=lambda: NOW)
+    raw = json.dumps(callback).encode()
+    assert post(app, raw, signed(raw)).status_code == 503
+    assert ledger.usage(A, NOW)["plan"] == "free"
+    with ledger._transaction() as db:
+        assert db.execute("SELECT 1 FROM sandbox_verified_callbacks WHERE reference=?", (order["reference"],)).fetchone() is None

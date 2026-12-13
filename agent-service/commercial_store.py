@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS sandbox_checkout_attempts (
     reference TEXT PRIMARY KEY REFERENCES sandbox_orders(reference),
     claimed_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sandbox_verified_callbacks (
+    reference TEXT PRIMARY KEY REFERENCES sandbox_orders(reference),
+    received_at INTEGER NOT NULL
+);
 """
 
 
@@ -296,7 +300,11 @@ class SandboxLedger:
                 or _digest(readback.get("notificationToken")) != order["notification_digest"]
             ):
                 raise ValueError("Sandbox settlement mismatch.")
-            return self._settle_order(db, order, payment_ref, stamp, month)
+            result = self._settle_order(db, order, payment_ref, stamp, month)
+            # A provider GET recovery must never create this signed-path marker.
+            db.execute("""INSERT INTO sandbox_verified_callbacks(reference,received_at)
+                       VALUES (?,?) ON CONFLICT(reference) DO NOTHING""", (reference, stamp))
+            return result
 
     def _reconcile_authenticated_sandbox(self, owner, reference, readback, now):
         """Offline sandbox recovery only, with trusted authenticated provider data.

@@ -16,6 +16,7 @@ from psycopg.conninfo import conninfo_to_dict
 
 MIGRATION = Path(__file__).with_name("sandbox_migrations") / "001_sandbox_ledger.sql"
 ADMIN_MIGRATION = MIGRATION.with_name("006_admin_quota_allowlist.sql")
+PAPI_MIGRATION = MIGRATION.with_name("007_papi_checkout_receipts.sql")
 
 
 class _LedgerRow(tuple):
@@ -54,7 +55,7 @@ class _LedgerConnection:
 
 
 class PostgresSandboxLedger(SandboxLedger):
-    def __init__(self, dsn: str, *, pro_price_mga: int):
+    def __init__(self, dsn: str, *, pro_price_mga: int, initialize: bool = True):
         if type(pro_price_mga) is not int or not 300 <= pro_price_mga <= 10**8:
             raise ValueError("An explicit server-side MGA price is required.")
         try:
@@ -68,11 +69,17 @@ class PostgresSandboxLedger(SandboxLedger):
         self._dsn = dsn
         self.pro_price_mga = pro_price_mga
         with self._connection() as db:
-            db.execute("CREATE SCHEMA IF NOT EXISTS nanou_browser_sandbox")
-            for migration in (MIGRATION, ADMIN_MIGRATION):
-                for statement in migration.read_text(encoding="utf-8").split(";"):
-                    if statement.strip():
-                        db.execute(statement)
+            if initialize:
+                db.execute("CREATE SCHEMA IF NOT EXISTS nanou_browser_sandbox")
+                for migration in (MIGRATION, ADMIN_MIGRATION, PAPI_MIGRATION):
+                    for statement in migration.read_text(encoding="utf-8").split(";"):
+                        if statement.strip():
+                            db.execute(statement)
+            else:
+                # Stable webhook runtime: bootstrap separately, no runtime DDL.
+                for table in ("accounts", "quota_admins", "monthly_usage", "sandbox_orders",
+                              "sandbox_checkout_attempts", "sandbox_verified_callbacks"):
+                    db.execute(f"SELECT 1 FROM {table} LIMIT 0")
 
     @contextmanager
     def _connection(self):

@@ -47,6 +47,10 @@ def normalize_mga(value):
     return int(value)
 
 
+class PapiReadbackUnavailable(ValueError):
+    """Transient provider/transport failure, never evidence of payment."""
+
+
 class PapiSandboxReadback:
     """Callable for the existing signed callback path; never construct from request data."""
     def __init__(self, api_key, *, sandbox_shop_verified=False):
@@ -66,6 +70,8 @@ class PapiSandboxReadback:
                 with client.stream("GET", PAPI_LINKS + reference,
                                    headers={"Token": self._api_key, "Accept": "application/json",
                                             "Accept-Encoding": "identity"}) as response:
+                    if response.status_code == 429 or response.status_code >= 500:
+                        raise PapiReadbackUnavailable("Papi sandbox read-back unavailable.")
                     if response.status_code != 200:
                         raise ValueError("Papi read-back refused.")
                     if response.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
@@ -78,7 +84,9 @@ class PapiSandboxReadback:
                             raise ValueError("Papi response too large.")
                         body.extend(chunk)
             envelope = strict_json(bytes(body))
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, PapiReadbackUnavailable):
+            raise PapiReadbackUnavailable("Papi sandbox read-back unavailable.") from None
+        except ValueError:
             # Do not return provider bodies, headers, payment URLs or credential values.
             raise ValueError("Papi sandbox read-back unavailable.") from None
         data = envelope.get("data") if isinstance(envelope, dict) else None

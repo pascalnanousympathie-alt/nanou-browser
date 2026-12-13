@@ -7,7 +7,7 @@ import asyncio
 from datetime import datetime, timezone
 import re
 
-from papi_sandbox_readback import PapiSandboxReadback
+from papi_sandbox_readback import PapiReadbackUnavailable, PapiSandboxReadback
 from papi_sandbox_signature import MAX_CALLBACK_BYTES, process_signed_callback
 
 
@@ -68,6 +68,8 @@ def create_sandbox_webhook(ledger, api_key, signing_secret, *,
             signature = sigs[0].decode("ascii")
             await asyncio.to_thread(process_signed_callback, ledger, bytes(body),
                                     signature, signing_secret, clock(), readback)
+        except PapiReadbackUnavailable:
+            return await reply(send, 503, b'{"ok":false}')
         except (ValueError, UnicodeError):
             return await reply(send, 400, b'{"ok":false}')
         except Exception:

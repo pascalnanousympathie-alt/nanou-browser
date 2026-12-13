@@ -24,20 +24,33 @@ class PapiSandboxCheckout:
     checkout caller. No customer PII or real payment is submitted.
     """
     def __init__(self, api_key, *, shop_code, sandbox_shop_verified=False,
-                 notification_url=None, sandbox_callback_verified=False):
+                 notification_url=None, sandbox_callback_verified=False,
+                 stable_callback_origin=None):
         if not isinstance(shop_code, str) or not SHOP.fullmatch(shop_code):
             raise ValueError("Invalid dedicated sandbox shop code.")
         self._reader = PapiSandboxReadback(api_key, sandbox_shop_verified=sandbox_shop_verified)
         self._api_key = api_key
         self._shop_code = shop_code
-        self._notification_url = self._verified_callback(notification_url, sandbox_callback_verified)
+        self._notification_url = self._verified_callback(
+            notification_url, sandbox_callback_verified, stable_callback_origin)
 
     @staticmethod
-    def _verified_callback(url, verified):
+    def _verified_callback(url, verified, stable_origin=None):
         if url is None:
+            if stable_origin is not None:
+                raise ValueError("Stable callback URL required.")
             return None
         if verified is not True or not isinstance(url, str) or len(url) > 256:
             raise ValueError("Dedicated sandbox callback verification required.")
+        if stable_origin is not None:
+            # Explicit operator pin for a separately provisioned QA service.
+            # No broad onrender.com allowlist or caller-supplied destination.
+            if (not isinstance(stable_origin, str) or not re.fullmatch(
+                    r"https://nanou-browser-papi-sandbox(?:-[a-z0-9]{1,20})?\.onrender\.com",
+                    stable_origin, re.ASCII)
+                    or url != stable_origin + "/sandbox/papi/notify"):
+                raise ValueError("Invalid pinned stable sandbox callback.")
+            return url
         # The temporary QA receiver is deliberately restricted to a dedicated
         # Cloudflare Quick Tunnel with the exact standalone webhook path.
         # No arbitrary host, credentials, query, fragment, port or path.

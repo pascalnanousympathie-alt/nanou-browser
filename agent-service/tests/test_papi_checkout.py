@@ -171,3 +171,33 @@ def test_callback_echo_mismatch_does_not_expose_checkout(ledger, monkeypatch, ec
             c.create(ledger, A, "callback-123", "MVOLA", NOW)
     assert calls == ["POST"]
     assert ledger.usage(A, NOW)["plan"] == "free"
+
+
+STABLE_ORIGIN = "https://nanou-browser-papi-sandbox-test.onrender.com"
+
+
+def test_stable_callback_requires_exact_operator_pin(ledger, monkeypatch):
+    url = STABLE_ORIGIN + "/sandbox/papi/notify"
+    calls = install_transport(monkeypatch, notification_url=url)
+    c = PapiSandboxCheckout(KEY, shop_code=CODE, sandbox_shop_verified=True,
+                            notification_url=url, sandbox_callback_verified=True,
+                            stable_callback_origin=STABLE_ORIGIN)
+    assert c.create(ledger, A, "stable-123", "MVOLA", NOW)["sandbox"]
+    assert calls == ["POST", "GET"]
+
+
+@pytest.mark.parametrize("origin,url", [
+    ("https://nanou-browser.onrender.com", "https://nanou-browser.onrender.com/sandbox/papi/notify"),
+    (STABLE_ORIGIN, "https://other.onrender.com/sandbox/papi/notify"),
+    (STABLE_ORIGIN, STABLE_ORIGIN + "/sandbox/papi/notify?x=1"),
+    (STABLE_ORIGIN, STABLE_ORIGIN + "/sandbox/papi/notify#x"),
+    (STABLE_ORIGIN, STABLE_ORIGIN + "/elsewhere"),
+    ("https://nanou-browser-papi-sandbox-test.onrender.com.evil.example", "https://nanou-browser-papi-sandbox-test.onrender.com.evil.example/sandbox/papi/notify"),
+    (STABLE_ORIGIN, None),
+    (None, STABLE_ORIGIN + "/sandbox/papi/notify"),
+])
+def test_stable_callback_refuses_unpinned_or_unrelated_hosts(origin, url):
+    with pytest.raises(ValueError):
+        PapiSandboxCheckout(KEY, shop_code=CODE, sandbox_shop_verified=True,
+                            notification_url=url, sandbox_callback_verified=True,
+                            stable_callback_origin=origin)

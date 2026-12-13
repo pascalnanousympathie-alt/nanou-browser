@@ -50,6 +50,16 @@ def test_pg_sandbox_payment_settlement_and_dashboard(store):
     ledger, a, b = store
     order = ledger.create_intent(a, "request-test-123", "MVOLA", NOW)
     assert ledger.create_intent(a, "request-test-123", "MVOLA", NOW) == order
+    with pytest.raises(ValueError):
+        ledger.claim_sandbox_checkout(b, order["reference"], NOW)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        def claim(_):
+            try:
+                ledger.claim_sandbox_checkout(a, order["reference"], NOW)
+                return True
+            except ValueError:
+                return False
+        assert sum(pool.map(claim, range(10))) == 1
     token = "synthetic-notification-token"
     readback = {"isTestMode": True, "merchantPaymentReference": order["reference"],
                 "amount": 25000, "currency": "MGA", "paymentMethod": "MVOLA",
@@ -65,9 +75,16 @@ def test_pg_sandbox_payment_settlement_and_dashboard(store):
             "papiPaymentReference": payref}
     with pytest.raises(ValueError):
         ledger.settle_verified_sandbox(callback, {**paid, "isTestMode": False}, NOW)
-    assert ledger.settle_verified_sandbox(callback, paid, NOW)["duplicate"] is False
-    reopened = PostgresSandboxLedger(DSN, pro_price_mga=25000)
+    assert ledger._reconcile_authenticated_sandbox(a, order["reference"], paid, NOW)["duplicate"] is False
+    with ledger._transaction() as db:
+        assert db.execute("SELECT 1 FROM sandbox_verified_callbacks WHERE reference=?", (order["reference"],)).fetchone() is None
+    reopened = PostgresSandboxLedger(DSN, pro_price_mga=25000, initialize=False)
+    with pytest.raises(ValueError):
+        reopened.claim_sandbox_checkout(a, order["reference"], NOW)
     assert reopened.settle_verified_sandbox(callback, paid, NOW)["duplicate"] is True
+    assert reopened.settle_verified_sandbox(callback, paid, NOW)["duplicate"] is True
+    with reopened._transaction() as db:
+        assert db.execute("SELECT count(*) FROM sandbox_verified_callbacks WHERE reference=?", (order["reference"],)).fetchone()[0] == 1
     assert reopened.usage(a, NOW)["plan"] == "pro"
     assert reopened.usage(b, NOW)["plan"] == "free"
     view = user_dashboard(reopened, TenantContext(a), NOW)

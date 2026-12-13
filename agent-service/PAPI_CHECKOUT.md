@@ -61,3 +61,33 @@ callback domain policy. The receiver must be a dedicated sandbox instance,
 reachable over HTTPS, and have the dedicated signing secret securely
 provisioned before creating a new test checkout. Do not attach this to
 the existing noVNC tunnel. The existing paid order is not recreated.
+
+
+## Stable receiver candidate (not deployed)
+
+The proposed dedicated Render QA receiver uses a stable provider hostname,
+not a changing Quick Tunnel. The checkout adapter requires an exact
+operator-verified stable origin under the dedicated service-name pattern
+and the existing callback echo check. Example names are not deployed URLs.
+Render Free sleeps and loses local files; never store this ledger in its
+ephemeral filesystem. Use a separately provisioned PostgreSQL database named
+nanou_browser_sandbox_papi_webhook, TLS verify-full and a restricted runtime
+role. Migration 007 adds the missing PostgreSQL one-shot claim and verified
+callback evidence tables. The standalone papi_webhook_entrypoint:create_app
+factory refuses root, unrelated databases, owner secrets and live mode.
+Bootstrap 001, 006 and 007 separately; the runtime does not create schema.
+
+Set the five dedicated Papi environment variables documented in the entrypoint
+and NANOU_PAPI_WEBHOOK_DATABASE_URL via the provider's secure secret manager.
+Run only this factory, with a non-root container, no browser or owner service,
+no access logs, bounded concurrency, and a reviewed HTTPS ingress. Configure
+a fixed 300 MGA synthetic quote. Keep the receiver warm only within the
+approved QA window and Free quota; do not promise production uptime.
+
+A signed-path marker and its settlement commit atomically and survive a
+restart. Operator read-back alone does not create the marker. Synthetic
+signature tests and ledger tests are NOT external Papi delivery evidence.
+Papi automatically sends notifications once; on failure, use its official
+dashboard resend and/or authenticated GET rather than creating another payment.
+A real signed external receipt, secure credential provisioning, stable
+service creation and independent security review remain mandatory.
