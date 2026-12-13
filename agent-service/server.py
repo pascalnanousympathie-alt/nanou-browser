@@ -27,6 +27,9 @@ from credential_approval import CredentialApprovalRegistry
 from run_store import PostgresRunStore, retention_days
 from oauth_resource import configured_oauth
 from advanced_navigation import AdvancedNavigation
+from private_workspace import PrivateWorkspace
+
+private_workspace = PrivateWorkspace()
 
 
 SERVICE_NAME = "Nanou Browser Agent"
@@ -1643,6 +1646,54 @@ async def browser_resize_viewport(session_id: str, width: int, height: int) -> d
         return await _advanced_navigation().resize(session_id, width, height)
     except Exception as exc:
         return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def file_list() -> dict[str, Any]:
+    """List generated private workspace files and their revisions. The workspace is volatile, not a host filesystem."""
+    return private_workspace.invoke("file_list", {})
+
+
+@mcp.tool()
+async def file_info(path: str) -> dict[str, Any]:
+    """Inspect metadata for a generated logical text file."""
+    return private_workspace.invoke("file_info", {"path": path})
+
+
+@mcp.tool()
+async def file_read(path: str, offset: int = 0) -> dict[str, Any]:
+    """Read up to 8000 characters from a generated logical text file; no host file access."""
+    return private_workspace.invoke("file_read", {"path": path, "offset": offset})
+
+
+@mcp.tool()
+async def file_create(path: str, text: str) -> dict[str, Any]:
+    """Create a new bounded generated text/code file. No overwrite, secret storage or host paths."""
+    return private_workspace.invoke("file_create", {"path": path, "text": text})
+
+
+@mcp.tool()
+async def file_write(path: str, revision: str, text: str) -> dict[str, Any]:
+    """Replace a generated file only when its exact current revision matches."""
+    return private_workspace.invoke("file_write", {"path": path, "revision": revision, "text": text})
+
+
+@mcp.tool()
+async def file_copy(path: str, revision: str, destination: str) -> dict[str, Any]:
+    """Copy a revision-checked generated text file to a new logical path."""
+    return private_workspace.invoke("file_copy", {"path": path, "revision": revision, "destination": destination})
+
+
+@mcp.tool()
+async def file_move(path: str, revision: str, destination: str) -> dict[str, Any]:
+    """Move a revision-checked generated text file to a new logical path without overwriting."""
+    return private_workspace.invoke("file_move", {"path": path, "revision": revision, "destination": destination})
+
+
+@mcp.tool()
+async def file_search(query: str) -> dict[str, Any]:
+    """Search generated text files literally; returns bounded matching lines."""
+    return private_workspace.invoke("file_search", {"query": query})
 
 
 @mcp.tool()

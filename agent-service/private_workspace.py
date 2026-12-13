@@ -1,0 +1,194 @@
+"""Bounded single-owner generated-text workspace.
+
+Logical paths only; no host file access, shell, binary import, upload, or
+billing database. Disabled unless the operator explicitly opts in. Volatile:
+restart loses data. Do not use for credentials or confidential files.
+The validation rules are adapted from public_workspace.py at 5b50330.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import PurePosixPath
+import re
+from threading import RLock
+from uuid import uuid4
+
+MAX_FILE = 16 * 1024
+MAX_TOTAL = 512 * 1024
+MAX_FILES = 32
+TEXT = frozenset({".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".jsx",
+                  ".tsx", ".html", ".css", ".xml", ".yaml", ".yml", ".sql",
+                  ".toml", ".kt", ".java", ".rs", ".go"})
+BINARY = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".docx", ".xlsx", ".pptx"})
+SEGMENT = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}\Z")
+SENSITIVE = re.compile(r"(?i)secret|credential|password|private[-_]?key|keystore|(^|[._-])env($|[._-])")
+SECRET_TEXT = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+    r"\b(?:github_pat_|gh[pousr]_|sk-(?:proj-|live-|test-)?|sb_secret_|AKIA)[A-Za-z0-9_-]{16,}|"
+    r"(?i:\b(?:password|api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token)"
+    r"\s*[:=]\s*['\"])[^'\"\n]{12,}['\"]"
+)
+def validate_path(path):
+    if not isinstance(path, str) or not 1 <= len(path) <= 240:
+        raise ValueError("Use a bounded relative workspace path.")
+    parts = path.split("/")
+    if len(parts) > 8 or any(not SEGMENT.fullmatch(p) or p.endswith(".")
+                            or SENSITIVE.search(p) for p in parts):
+        raise ValueError("Protected or invalid workspace path.")
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix not in TEXT | BINARY:
+        raise ValueError("Unsupported file type.")
+    return suffix
+
+
+def text_content(data):
+    text = data.decode("utf-8")
+    if any(ord(c) < 32 and c not in "\t\n\r" for c in text) or "\x7f" in text or SECRET_TEXT.search(text):
+        raise ValueError("Protected or unsupported text content.")
+    return text
+
+
+def validate_bytes(path, data):
+    suffix = validate_path(path)
+    if not isinstance(data, bytes) or len(data) > MAX_FILE:
+        raise ValueError("File exceeds sandbox byte limit.")
+    if suffix in TEXT:
+        text_content(data)
+    return suffix
+
+
+
+TOOLS = {
+    "file_list": set(),
+    "file_info": {"path"},
+    "file_read": {"path", "offset"},
+    "file_create": {"path", "text"},
+    "file_write": {"path", "revision", "text"},
+    "file_copy": {"path", "revision", "destination"},
+    "file_move": {"path", "revision", "destination"},
+    "file_search": {"query"},
+}
+
+
+def _path(path):
+    if validate_path(path) not in TEXT:
+        raise ValueError("Generated text/code files only.")
+    return path
+
+
+def _encode(path, text):
+    _path(path)
+    if not isinstance(text, str) or len(text) > MAX_FILE:
+        raise ValueError("Invalid or oversized text.")
+    data = text.encode("utf-8")
+    if len(data) > MAX_FILE:
+        raise ValueError("File exceeds byte limit.")
+    text_content(data)
+    return data
+
+
+class PrivateWorkspace:
+    def __init__(self):
+        self._lock = RLock()
+        self._files = {}
+
+    @staticmethod
+    def _record(data):
+        return str(uuid4()), hashlib.sha256(data).hexdigest(), data
+
+    @staticmethod
+    def _meta(path, row):
+        return {"path": path, "revision": row[0], "sha256": row[1],
+                "size": len(row[2]), "text": True}
+
+    def _file(self, path):
+        _path(path)
+        row = self._files.get(path)
+        if row is None:
+            raise ValueError("File unavailable.")
+        return row
+
+    def _destination(self, path, excluding=None):
+        _path(path)
+        if any(other != excluding and
+               (other == path or other.startswith(path + "/") or path.startswith(other + "/"))
+               for other in self._files):
+            raise ValueError("Destination exists or conflicts with a logical directory.")
+
+    def _capacity(self, delta, count):
+        if (len(self._files) + count > MAX_FILES or
+                sum(len(row[2]) for row in self._files.values()) + delta > MAX_TOTAL):
+            raise ValueError("Workspace storage limit reached.")
+
+    def _create(self, path, data):
+        self._destination(path)
+        self._capacity(len(data), 1)
+        row = self._record(data)
+        self._files[path] = row
+        return self._meta(path, row)
+
+    def _operate(self, name, args):
+        if name == "file_list":
+            return {"files": [self._meta(path, self._files[path])
+                              for path in sorted(self._files)],
+                    "storage": "volatile", "max_files": MAX_FILES,
+                    "max_bytes": MAX_TOTAL}
+        if name == "file_search":
+            query = args["query"]
+            if (not isinstance(query, str) or not 1 <= len(query) <= 200
+                    or any(ord(c) < 32 or ord(c) == 127 for c in query)):
+                raise ValueError("Use bounded literal search.")
+            matches = []
+            for path in sorted(self._files):
+                for number, line in enumerate(text_content(self._files[path][2]).splitlines(), 1):
+                    if query in line:
+                        if len(matches) == 20:
+                            return {"matches": matches, "truncated": True}
+                        matches.append({"path": path, "line": number, "text": line[:300]})
+            return {"matches": matches, "truncated": False}
+        path = _path(args["path"])
+        if name == "file_create":
+            return self._create(path, _encode(path, args["text"]))
+        row = self._file(path)
+        if name == "file_info":
+            return self._meta(path, row)
+        if name == "file_read":
+            value = text_content(row[2])
+            offset = args["offset"]
+            if type(offset) is not int or not 0 <= offset <= len(value):
+                raise ValueError("Invalid character offset.")
+            end = min(offset + 8000, len(value))
+            return {**self._meta(path, row), "text": value[offset:end],
+                    "next_offset": end if end < len(value) else None}
+        if not isinstance(args["revision"], str) or args["revision"] != row[0]:
+            raise ValueError("File changed; reopen and review its revision.")
+        if name == "file_write":
+            data = _encode(path, args["text"])
+            self._capacity(len(data) - len(row[2]), 0)
+            new = self._record(data)
+            self._files[path] = new
+            return self._meta(path, new)
+        destination = _path(args["destination"])
+        if name == "file_copy":
+            return self._create(destination, row[2])
+        if name == "file_move":
+            if destination == path:
+                raise ValueError("Choose a new destination.")
+            self._destination(destination, excluding=path)
+            new = self._record(row[2])
+            del self._files[path]
+            self._files[destination] = new
+            return self._meta(destination, new)
+        raise ValueError("Unknown workspace operation.")
+
+    def invoke(self, name, arguments):
+        if os.environ.get("NANOU_PRIVATE_WORKSPACE_ENABLED") != "true":
+            return {"error": "Private generated-text workspace is disabled."}
+        if name not in TOOLS or not isinstance(arguments, dict) or set(arguments) != TOOLS[name]:
+            return {"error": "Invalid workspace operation or arguments."}
+        try:
+            with self._lock:
+                return self._operate(name, arguments)
+        except (ValueError, TypeError, UnicodeError):
+            return {"error": "Workspace rejected the operation. Check path, text, revision or limits."}

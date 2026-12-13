@@ -57,6 +57,7 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
     monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN", KEY)
     monkeypatch.delenv("NANOU_BROWSER_CDP_URL", raising=False)
     monkeypatch.delenv("NANOU_DATABASE_URL", raising=False)
+    monkeypatch.delenv("NANOU_PRIVATE_WORKSPACE_ENABLED", raising=False)
     monkeypatch.setattr(server, "configured_oauth", lambda: None)
     monkeypatch.setattr(server, "MAX_SESSIONS", 1)
     pool = FixturePool()
@@ -109,7 +110,9 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             assert r.status_code == 202
             _, listed = rpc("tools/list")
             names = {t["name"] for t in listed["tools"]}
-            assert len(names) == 32
+            assert len(names) == 40
+            assert {"file_list", "file_info", "file_read", "file_create", "file_write",
+                    "file_copy", "file_move", "file_search"} <= names
             assert {"browser_tab_create", "browser_tab_switch", "browser_open_ui",
                     "browser_find_text", "browser_resize_viewport"} <= names
             opened = call("browser_session_create", url=ORIGIN + "/")
@@ -132,6 +135,25 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
                        b64decode(item["data"]).startswith(b"\x89PNG\r\n\x1a\n") for item in image)
             assert call("browser_tab_close", session_id=sid, tab_id=second)["closed"]
             assert call("browser_session_close", session_id=sid)["closed"]
+            # Disabled tools remain visible but cannot access files.
+            _, disabled = rpc("tools/call", {"name": "file_list", "arguments": {}})
+            assert "error" in disabled["structuredContent"]
+            monkeypatch.setenv("NANOU_PRIVATE_WORKSPACE_ENABLED", "true")
+            assert call("file_list")["files"] == []
+            first = call("file_create", path="notes/demo.md", text="Synthetic browser evidence")
+            changed = call("file_write", path="notes/demo.md", revision=first["revision"],
+                           text="Verified synthetic browser evidence")
+            assert call("file_read", path="notes/demo.md", offset=0)["text"] == "Verified synthetic browser evidence"
+            copied = call("file_copy", path="notes/demo.md", revision=changed["revision"],
+                          destination="notes/copy.md")
+            moved = call("file_move", path="notes/copy.md", revision=copied["revision"],
+                         destination="archive/copy.md")
+            assert moved["sha256"] == changed["sha256"]
+            assert len(call("file_search", query="synthetic")["matches"]) == 2
+            assert call("file_info", path="notes/demo.md") == changed
+            _, stale = rpc("tools/call", {"name": "file_write", "arguments":
+                           {"path": "notes/demo.md", "revision": first["revision"], "text": "denied"}})
+            assert "error" in stale["structuredContent"]
             # Existing session id cannot circumvent token revocation.
             monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "false")
             assert c.post("/mcp", headers=headers, json={}).status_code == 401
