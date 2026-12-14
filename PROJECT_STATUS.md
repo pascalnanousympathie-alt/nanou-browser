@@ -17,3 +17,6 @@ No merge, production changes, Papi changes, public release or paid upgrades.
 
 ## GitHub development extension — PR #15
 Branch feat/github-dev-execution. Baseline 236cca1: private QA 49262414238 (5/5); CodeQL 49262414548 (scan completed, SARIF artifact 16739471378; findings not reviewed); portable QA 49262414386 (Ubuntu x64, ARM64, Windows and source archive passed; macOS cancelled, no steps or available job logs; cause unknown). Exact candidate adds five read-only public CI metadata MCP tools; tests and connector activation remain pending for new HEAD. No general task execution in Actions.
+
+- 8c65ea6: 50 source tools; private QA 49267515667 5/5 (226 regression + 1 MCP/Chromium); portable QA 49267515802 5/5 including macOS; CodeQL 49267515762 passed, downloaded SARIF 16740941749 reviewed: 0 results. No deployed activation.
+- Development control candidate adds guarded owner-local dispatch, independent authenticated completion webhook and CI worker image packaging. New exact-head tests pending. Default branch registration, scoped token, separate TLS receiver, actual delivery/dispatch and publication remain unverified. No production or paid changes.

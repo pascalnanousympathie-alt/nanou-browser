@@ -1,0 +1,28 @@
+name: Reviewed development dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed candidate commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  review-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+    steps:
+      - name: Reject different branch or revision before checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "pascalnanousympathie-alt/nanou-browser"
+          test "$GITHUB_REF" = "refs/heads/feat/github-dev-execution"
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+  validate:
+    needs: review-gate
+    uses: ./.github/workflows/dev-validation.yml

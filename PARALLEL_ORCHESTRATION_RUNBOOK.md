@@ -9,3 +9,5 @@ Verify repo, branch, exact HEAD and git status. Never edit Android for MCP tasks
 5. Backlog: implement genuine bounded binary, coding/build, document/media and checkpoint capabilities, not artificial tool count.
 
 6. GitHub dev: preserve branch feat/github-dev-execution and all existing QA gates. Verify portable jobs and review CodeQL SARIF; do not infer a code failure from cancelled macOS job with no logs. CI metadata bridge is disabled by default; opt in only on authorized isolated preview. Use fixed read-only public repo metadata and canonical log links; no user commands, secrets, dispatch, artifact download, release or package publication. Validate unit tests and authenticated MCP tool discovery before activation.
+
+7. Owner-local dispatch only: validate exact reviewed SHA and matching workflow blob on default branch; keep Android unchanged without separate authorization. No automatic retry on ambiguous POST. Webhook is separate opt-in service, bounded HMAC-verified completion hints only; durable replay store, TLS/rate limits and live delivery are rollout gates. CI worker archive is not a signed release or a hosted execution service.

@@ -29,7 +29,7 @@ jobs:
       - run: python -m pip install -r agent-service/requirements.txt
       - run: python -m pip check
       - run: python -m compileall -q agent-service
-      - run: python -m pytest -q agent-service/tests/test_private_worker_bridge.py agent-service/tests/test_github_ci_bridge.py --junitxml=portability.xml
+      - run: python -m pytest -q agent-service/tests/test_private_worker_bridge.py agent-service/tests/test_github_ci_bridge.py agent-service/tests/test_github_dev_control.py --junitxml=portability.xml
         env:
           PYTHONPATH: agent-service
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -56,4 +56,28 @@ jobs:
           name: nanou-service-source
           path: dist/
           retention-days: 3
+          if-no-files-found: error
+  worker-package:
+    needs: portability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build portable worker image and checksum local archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p worker-dist
+          git archive HEAD | docker build -f Dockerfile.private-worker -t nanou-worker-ci:local -
+          docker image inspect --format '{{.Id}}' nanou-worker-ci:local > worker-dist/IMAGE_ID
+          git rev-parse HEAD > worker-dist/SOURCE_COMMIT
+          docker save nanou-worker-ci:local | gzip -1 > worker-dist/nanou-worker-linux-amd64.tar.gz
+          (cd worker-dist && sha256sum nanou-worker-linux-amd64.tar.gz IMAGE_ID SOURCE_COMMIT > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nanou-worker-image-linux-amd64
+          path: worker-dist/
+          retention-days: 1
           if-no-files-found: error
