@@ -10,7 +10,7 @@ input,select{min-width:0;background:#181818;color:var(--text);border:1px solid v
 details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;color:var(--muted);font-weight:600}.advanced{display:grid;gap:9px;padding:10px 0}.field{display:grid;gap:4px;min-width:0}.field>span{font-size:12px;color:var(--muted)}.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow-y:auto;font:12px/1.4 ui-monospace,monospace;color:var(--muted);margin:0}#notice{font-size:12px;min-height:18px;color:var(--muted);overflow-wrap:anywhere}small{color:var(--muted)}
 @media(max-width:520px){main{padding:6px}.bar{gap:5px}.brand{font-size:13px}.viewport{height:clamp(230px,55vh,620px)}button{padding:7px 8px;font-size:12px}}
 </style></head><body><main>
-<header class="bar"><div class="brand"><b>N</b> Nanou Browser</div><div class="spacer"></div><span id="status" class="status" role="status">Connexion au chat...</span><button id="fullscreen" hidden title="Agrandir">Agrandir</button></header>
+<header class="bar"><div class="brand"><b>N</b> Nanou Browser</div><div class="spacer"></div><span id="status" class="status" role="status">Connexion au chat...</span><button id="reconnect" hidden>Reconnecter le panneau</button><button id="fullscreen" hidden title="Agrandir">Agrandir</button></header>
 <div class="tabs"><select id="tabs" aria-label="Onglets"><option value="">Aucun onglet</option></select><button id="tabs-open" title="Nouvel onglet">+</button><button id="tabs-close" title="Fermer l'onglet">Fermer</button></div>
 <div class="bar"><button id="back" title="Page précédente" aria-label="Page précédente">&#8592;</button><button id="reload" title="Actualiser (GET)" aria-label="Actualiser">&#8635;</button><input id="url" type="url" placeholder="Saisir une adresse HTTPS" aria-label="Adresse du navigateur" autocomplete="off" spellcheck="false"><button id="go" class="primary">Aller</button><button id="resume">Reprendre</button></div>
 <section class="viewport" aria-label="Écran du navigateur"><div id="placeholder" class="empty"><strong>Aucune image</strong>La page s'affiche automatiquement après ouverture ou reprise d'une session.</div><img id="shot" alt="Vue du navigateur Chromium"></section>
@@ -31,13 +31,17 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
-  let seq=1, ready=false, busy=false, ended=false, bootId="", queuedAttach=false, modes=[], currentMode="inline";
+  let seq=1, ready=false, connecting=false, busy=false, ended=false, bootId="", queuedAttach=false, modes=[], currentMode="inline";
   const pending=new Map(), appId="nanou-browser-app";
   const recoverableReads=new Set(["browser_session_status","browser_tabs_list","browser_screenshot"]);
   const retryDelay=1500, readTimeout=35000;
   const sid=()=>$("sid").value.trim();
   const status=s=>{$("status").textContent=s;};
   const notice=s=>{$("notice").textContent=s;};
+  function updateReconnect(){
+    $("reconnect").hidden=ready||ended||connecting;
+    $("reconnect").disabled=ready||ended||connecting||busy;
+  }
   const result=v=>{$("result").textContent=typeof v==="string"?v:JSON.stringify(v,null,2);};
   function clearFields(){
     $("fields").onchange=null;
@@ -119,7 +123,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     }else if(msg.method==="ui/notifications/teardown"){
       ended=true;ready=false;queuedAttach=false;
       for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error("Vue fermée"));}
-      pending.clear();clearSession();status("Vue fermée");
+      pending.clear();clearSession();status("Vue fermée");updateReconnect();
     }
   });
   async function rawTool(name,args){
@@ -158,7 +162,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
       notice(e.message||"Erreur");result(e.message||"Erreur");
     }}
     finally{
-      busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);
+      busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);updateReconnect();
       if(!ended){if(success)status("Hôte connecté");drainAttach();}
     }
   }
@@ -166,7 +170,12 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     const data=await callTool("browser_tabs_list",{session_id});
     if(ended||sid()!==session_id)return false;
     clearTabs();
-    const tabs=Array.isArray(data.tabs)?data.tabs:[];
+    const tabs=data?.tabs;
+    if(data?.session_id!==session_id||!Array.isArray(tabs)||!tabs.length||
+       tabs.some(t=>!t||typeof t.tab_id!=="string"||!t.tab_id||typeof t.url!=="string"||typeof t.active!=="boolean")||
+       new Set(tabs.map(t=>t.tab_id)).size!==tabs.length||tabs.filter(t=>t.active).length!==1){
+      throw new BridgeFailure("unknown","Onglets non confirmés. Reprenez la session.");
+    }
     for(const tab of tabs){
       $("tabs").add(new Option((tab.active?"• ":"")+(tab.title||tab.url||"Onglet"),tab.tab_id));
       if(tab.active){$("tabs").value=tab.tab_id;$("url").value=tab.url||"";}
@@ -231,14 +240,17 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     void action(()=>attachExisting(id));
   }
   async function connect(){
+    if(ready||connecting||ended||busy)return;
+    connecting=true;updateReconnect();status("Connexion au chat…");notice("");
     try{
-      const r=await send("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:appId,version:"0.2.1"},appCapabilities:{availableDisplayModes:["inline","fullscreen"]}},15000);
+      const r=await send("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:appId,version:"0.2.2"},appCapabilities:{availableDisplayModes:["inline","fullscreen"]}},15000);
       if(ended)return;
       if(r?.hostCapabilities&&!r.hostCapabilities.serverTools){status("Outils indisponibles");return;}
       contextChanged(r?.hostContext||{});
       window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"},"*");
-      ready=true;status("Hôte connecté");queuedAttach=true;drainAttach();
-    }catch(e){if(!ended){status("Connexion indisponible");notice(e.message||"Erreur de connexion");}}
+      ready=true;status("Hôte connecté");queuedAttach=true;
+    }catch(e){if(!ended){status(e.kind==="auth"?"Autorisation requise":"Connexion indisponible");notice(e.message||"Erreur de connexion");}}
+    finally{connecting=false;updateReconnect();drainAttach();}
   }
   function needSid(){if(!sid())throw new Error("Reprendre ou ouvrir une session.");return sid();}
   function needTab(){const t=$("tabs").value;if(!t)throw new Error("Choisir un onglet.");return t;}
@@ -287,6 +299,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   });
   $("open").onclick=()=>action(open);
   $("resume").onclick=()=>action(()=>attachExisting(sid()));
+  $("reconnect").onclick=connect;
   $("go").onclick=()=>action(()=>sid()?change("browser_navigate",{url:needUrl()}):open());
   $("url").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("go").onclick();}};
   $("back").onclick=()=>action(()=>change("browser_back"));
@@ -309,8 +322,10 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     const id=needSid();let r;
     try{r=await callTool("browser_session_close",{session_id:id});}
     catch(e){await reconcileUnknownMutation(e,id);return;}
+    if(ended||sid()!==id)return;
+    if(r?.closed!==true){await reconcileUnknownMutation(new BridgeFailure("unknown","Fermeture non confirmée."),id);return;}
     clearSession();result(r);
   });
-  connect();
+  updateReconnect();connect();
 })();
 </script></body></html>

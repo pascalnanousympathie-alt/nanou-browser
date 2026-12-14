@@ -5,7 +5,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const html=fs.readFileSync(path.join(__dirname,"../browser_ui.html"),"utf8");
 
-async function harness({active=false, image=true, fullscreen=true, initialStatusFault=null}={}){
+async function harness({active=false, image=true, fullscreen=true, initialStatusFault=null, initialHandshakeFault=null}={}){
   const fields={},calls=[],requests=[];
   class Option{constructor(text,value){Object.assign(this,{text,value});}}
   for(const [,id] of html.matchAll(/ id="([^"]+)"/g)){
@@ -15,9 +15,15 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
   let receive, current=active?"s1":"", url="https://example.org/actual", selected="tab-a", blocked=false, sends=0;
   const faults=new Map(), overrides=new Map();
   if(initialStatusFault!==null)faults.set("browser_session_status",[initialStatusFault]);
+  let handshakeFault=initialHandshakeFault;
   const parent={postMessage(msg){
     if(!msg.id)return;
     requests.push(msg);
+    if(msg.method==="ui/initialize"&&handshakeFault!==null){
+      const code=handshakeFault;handshakeFault=null;
+      receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:{code:-32000,data:{status:code}}}});
+      return;
+    }
     let result={hostCapabilities:{serverTools:{}},hostContext:{availableDisplayModes:fullscreen?["inline","fullscreen"]:["inline"],displayMode:"inline"}};
     if(msg.method==="ui/request-display-mode")result={mode:msg.params.mode};
     if(msg.method==="tools/call"){
@@ -34,7 +40,7 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
       let v={};
       if(name==="browser_session_status")v=current?(a.session_id?{session_id:current,closed:false}:{status:"connected",session_id:current}):{status:"no_active_session"};
       else if(name==="browser_session_create"){current="s1";url=a.url;v={session_id:current,url};}
-      else if(name==="browser_tabs_list")v={tabs:[{tab_id:"tab-a",active:selected==="tab-a",title:"First",url},{tab_id:"tab-b",active:selected==="tab-b",title:"Second",url:"https://example.org/second"}]};
+      else if(name==="browser_tabs_list")v={session_id:current,tabs:[{tab_id:"tab-a",active:selected==="tab-a",title:"First",url},{tab_id:"tab-b",active:selected==="tab-b",title:"Second",url:"https://example.org/second"}]};
       else if(name==="browser_screenshot"){result=image?{content:[{type:"image",mimeType:"image/png",data:"aW1hZ2U="}]}:{content:[]};receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});return;}
       else if(name==="browser_navigate"){url=a.url;v={session_id:current,url};}
       else if(name==="browser_tab_switch"){selected=a.tab_id;v={session_id:current};}
@@ -148,4 +154,33 @@ test("malformed status is not treated as confirmed session expiry",async()=>{
   await f.resume.onclick();
   assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
   assert.match(f.notice.textContent,/non confirmé/);
+});
+
+test("failed initial handshake has an explicit reconnect; retry attaches without creating a session",async()=>{
+  const h=await harness({active:true,initialHandshakeFault:503}),f=h.fields;
+  assert.equal(h.calls.length,0);assert.equal(f.reconnect.hidden,false);
+  assert.equal(f.status.textContent,"Connexion indisponible");
+  await Promise.all([f.reconnect.onclick(),f.reconnect.onclick()]);
+  await h.settle();
+  assert.equal(h.requests.filter(x=>x.method==="ui/initialize").length,2);
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.reconnect.hidden,true);assert.equal(f.sid.value,"s1");assert.ok(f.shot.src);
+});
+
+test("unconfirmed close never clears the selected session or replays close",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.override("browser_session_close",{closed:false});
+  const n=h.calls.length;await f.close.onclick();
+  assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_session_close","browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.sid.value,"s1");assert.ok(f.shot.src);
+  assert.match(f.notice.textContent,/Action non confirmée/);
+});
+
+test("invalid tabs metadata does not display a stale frame or report a connected session",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.override("browser_tabs_list",{session_id:"wrong",tabs:[]});
+  await f.screenshot.onclick();
+  assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
+  assert.match(f.notice.textContent,/Onglets non confirmés/);
+  assert.match(f.status.textContent,/vérifier/);
 });
