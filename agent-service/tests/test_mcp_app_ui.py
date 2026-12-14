@@ -1,7 +1,8 @@
 """Contract tests for Nanou Browser MCP Apps visual control resource.
 
-The view is passive until the user clicks a control; existing browser and
-credential policies remain enforced by the server tools.
+An attached session is hydrated with read-only status and screenshot calls.
+Existing browser and credential policies remain enforced by the server tools;
+mutating actions still require explicit user controls.
 """
 import asyncio
 import server

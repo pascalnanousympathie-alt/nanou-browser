@@ -77,7 +77,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;f
       const u=new URL(raw);
       if(!["http:","https:"].includes(u.protocol)||u.username||u.password)return "";
       if([...u.searchParams.keys()].some(k=>/^(code|state|session|session_id|key|sig|signature|credential|authorization)$/i.test(k)||sensitive.test(k)))u.search="";
-      u.hash="";return u.href;
+      if(/(?:^#|[?&#])(?:code|state|session|token|access_token|id_token|refresh_token|key|signature|credential|authorization)=/i.test(u.hash)||sensitive.test(u.hash))u.hash="";
+      return u.href;
     }catch{return "";}
   }
   function adopt(id){
@@ -172,7 +173,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;f
     const id=active,v=epoch;
     busy=true;controls();status("En cours…");message("");
     try{await fn(id,v);if(!disposed&&epoch===v)status(active?"Session active":"Panneau connecté");}
-    catch(e){if(!disposed&&epoch===v){if(e.expired){detach();status("Session expirée");}else status("À vérifier");message(e.message||"Action non confirmée.");}}
+    catch(e){if(!disposed&&epoch===v){if(e.expired){detach();status("Session expirée");}else{status("À vérifier");clearFrame("État à vérifier. Actualisez l’aperçu avant de poursuivre.");}message(e.message||"Action non confirmée.");}}
     finally{busy=false;controls();drain();}
   }
   function drain(){
@@ -198,7 +199,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;f
   $("reconnect").onclick=connect;
   $("screenshot").onclick=()=>action((id,v)=>refresh(needSid(id),v));
   function pageAction(name,args){
-    return action(async(id,v)=>{needSid(id);await callTool(name,{session_id:id,...args()});if(!current(id,v))return;clearFields();await refresh(id,v);});
+    return action(async(id,v)=>{needSid(id);const parameters={session_id:id,...args()};clearFields();clearFrame();await callTool(name,parameters);if(!current(id,v))return;await refresh(id,v);});
   }
   $("back").onclick=()=>pageAction("browser_back",()=>({}));
   for(const dir of ["up","down"])$("scroll-"+dir).onclick=()=>pageAction("browser_scroll",()=>({direction:dir,pixels:600}));

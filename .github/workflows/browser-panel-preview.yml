@@ -5,6 +5,8 @@ on:
     paths:
       - 'agent-service/browser_ui.html'
       - 'agent-service/tests/browser_ui.test.cjs'
+      - 'agent-service/tests/test_mcp_app_ui.py'
+      - 'agent-service/ci/test_browser_panel_view.py'
       - '.github/workflows/browser-panel-preview.yml'
   workflow_dispatch:
 permissions:
@@ -13,7 +15,7 @@ jobs:
   panel:
     if: github.repository == 'pascalnanousympathie-alt/nanou-browser' && github.ref == 'refs/heads/feat/mcp-app-render-preview'
     runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -32,3 +34,16 @@ jobs:
           python -m pip install -r agent-service/requirements.txt
           python -m pip check
           python -m pytest -q agent-service/tests
+      - name: Real Chromium mobile and desktop layout
+        env:
+          PANEL_SCREENSHOTS: ${{ runner.temp }}/nanou-panel
+        run: |
+          python -m playwright install --with-deps chromium
+          python -m pytest -q -s agent-service/ci/test_browser_panel_view.py
+      - name: Preserve synthetic screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: nanou-panel-synthetic-preview
+          path: ${{ runner.temp }}/nanou-panel/
+          if-no-files-found: error
+          retention-days: 2

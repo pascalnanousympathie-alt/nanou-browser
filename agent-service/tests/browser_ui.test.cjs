@@ -82,3 +82,12 @@ test("OAuth callback query stays hidden and blocked action is not replayed",asyn
 test("teardown clears frame/session and ignores later notifications",async()=>{
  const h=harness("demo");await tick();h.notify("ui/notifications/teardown",{});h.notify("ui/notifications/tool-input",{arguments:{session_id:"other"}});await tick();assert.equal(h.fields.shot.src,undefined);assert.equal(h.fields.sid.value,"");assert.equal(h.fields.url.value,"");assert.deepEqual(names(h),["browser_session_status","browser_screenshot"]);
 });
+
+test("ordinary query and fragment remain synchronized; error cannot display a stale frame",async()=>{
+ const h=harness("demo",(name,args)=>name==="browser_session_status"?{structuredContent:{session_id:args.session_id,url:"https://academy.example/?q=math#catalogue",title:"Catalogue"}}:name==="browser_click"?{structuredContent:{error:"fixture network error"}}:undefined);
+ await tick();assert.equal(h.fields.url.value,"https://academy.example/?q=math#catalogue");
+ assert.equal(h.fields.shot.style.display,"block");
+ h.fields.target.value="Catalogue";await h.fields.click.onclick();
+ assert.equal(h.fields.shot.src,undefined);assert.match(h.fields.placeholder.textContent,/État à vérifier/);
+ assert.deepEqual(names(h),["browser_session_status","browser_screenshot","browser_click"]);
+});
