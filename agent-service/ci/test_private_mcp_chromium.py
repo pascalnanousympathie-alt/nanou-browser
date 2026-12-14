@@ -5,7 +5,9 @@ to the fixture origin is intercepted and fulfilled, never sent to a third party.
 No user credentials, real forms, production data, or external writes.
 """
 import json
+import os
 from base64 import b64decode
+from profile_vault import LocalProfileVault
 from urllib.parse import urlsplit
 
 from starlette.testclient import TestClient
@@ -18,7 +20,9 @@ HTML = """<!doctype html><title>Nanou private QA</title>
 <body><h1>Nanou private QA</h1><label for="demo">Demo field</label>
 <input id="demo"><button id="demo-button" type="button"
 onclick="document.querySelector('#status').textContent='Clicked successfully'">
-Demo button</button><p id="status">Ready</p></body>"""
+Demo button</button><p id="status">Ready</p>
+<button id="remember" type="button" onclick="document.cookie='demo_profile=synthetic; Secure; SameSite=Lax; Path=/'; localStorage.setItem('demo_profile','synthetic');document.querySelector('#profile').textContent='Demo profile active'">Remember demo</button>
+<p id="profile">No demo profile</p><script>if(document.cookie.includes('demo_profile=synthetic') && localStorage.getItem('demo_profile')==='synthetic')document.querySelector('#profile').textContent='Demo profile active';</script></body>"""
 
 
 class FixtureContinuation:
@@ -51,7 +55,7 @@ def parse(response):
     return response.json()
 
 
-def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
+def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch, tmp_path):
     monkeypatch.setenv("NANOU_AGENT_API_KEY", OWNER)
     monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "true")
     monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN", KEY)
@@ -175,7 +179,46 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             assert any(item.get("type") == "image" and
                        b64decode(item["data"]).startswith(b"\x89PNG\r\n\x1a\n") for item in image)
             assert call("browser_tab_close", session_id=sid, tab_id=second)["closed"]
+            # Actual Chromium capture/restore through owner-only HTTP; use the
+            # existing encrypted local profile vault for this synthetic fixture.
+            private_dir = tmp_path / "profile-qa"
+            private_dir.mkdir(mode=0o700)
+            vault = LocalProfileVault((private_dir / "profile.sqlite3").resolve(), os.urandom(32), "qa")
+            class FixtureProfileStore:
+                origin = ORIGIN
+                def invoke(self, operation, args):
+                    if operation == "status":
+                        rows = vault.list_metadata("qa-owner")
+                        return {"profile": rows[0] if rows else None}
+                    if operation == "save":
+                        assert args["expected_profile_id"] is None
+                        return {"profile": vault.save_approved("qa-owner", ORIGIN, args["state"], args["ttl_seconds"])}
+                    if operation == "load":
+                        return vault.load_approved("qa-owner", args["profile_id"], ORIGIN)
+                    if operation == "revoke":
+                        return {"revoked": vault.revoke("qa-owner", args["profile_id"])}
+                    raise ValueError("Unexpected operation")
+            monkeypatch.setattr(server.PostgresProfileStore, "from_environment", lambda: FixtureProfileStore())
+            owner_headers = {"Authorization": "Bearer " + OWNER}
+            call("browser_click", session_id=sid, target="css:#remember")
+            assert "Demo profile active" in call("browser_snapshot", session_id=sid)["text"]
+            assert c.post("/api/profile/save", headers=headers, json={}).status_code == 401
+            saved = c.post("/api/profile/save", headers=owner_headers,
+                           json={"session_id": sid, "expected_profile_id": None, "ttl_seconds": 3600})
+            assert saved.status_code == 200, saved.status_code
+            profile_id = saved.json()["profile"]["profile_id"]
+            assert "synthetic" not in saved.text
+            assert c.post("/api/profile/restore", headers=headers, json={"profile_id": profile_id}).status_code == 401
+            # A restore must not evict the current browser context.
+            assert c.post("/api/profile/restore", headers=owner_headers, json={"profile_id": profile_id}).status_code == 409
             assert call("browser_session_close", session_id=sid)["closed"]
+            restored = c.post("/api/profile/restore", headers=owner_headers, json={"profile_id": profile_id})
+            assert restored.status_code == 200, restored.status_code
+            fresh_id = restored.json()["session_id"]
+            assert fresh_id != sid
+            assert "Demo profile active" in call("browser_snapshot", session_id=fresh_id)["text"]
+            assert call("browser_session_close", session_id=fresh_id)["closed"]
+            assert c.post("/api/profile/revoke", headers=owner_headers, json={"profile_id": profile_id}).json() == {"revoked": True}
             # Disabled tools remain visible but cannot access files.
             _, disabled = rpc("tools/call", {"name": "file_list", "arguments": {}})
             assert "error" in disabled["structuredContent"]

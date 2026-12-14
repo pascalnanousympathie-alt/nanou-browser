@@ -27,6 +27,10 @@ services:
       - key: NANOU_GITHUB_CI_READ_ENABLED
         value: "true"
       - key: NANOU_PRIVATE_MCP_TOKEN_ENABLED
+        value: "true"
+      - key: NANOU_PRIVATE_MCP_TOKEN
+        generateValue: true
+      - key: NANOU_PRIVATE_PROFILE_ENABLED
         value: "false"
       - key: NANOU_PRIVATE_WORKSPACE_ENABLED
         value: "false"

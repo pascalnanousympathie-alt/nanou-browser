@@ -14,6 +14,8 @@ COPY agent-service/private_workspace.py /app/private_workspace.py
 COPY agent-service/private_worker_bridge.py /app/private_worker_bridge.py
 COPY agent-service/github_ci_bridge.py /app/github_ci_bridge.py
 COPY agent-service/private_workspace_store.py /app/private_workspace_store.py
+COPY agent-service/profile_vault.py /app/profile_vault.py
+COPY agent-service/private_profile_store.py /app/private_profile_store.py
 COPY agent-service/oauth_resource.py /app/oauth_resource.py
 COPY agent-service/browser_ui.html /app/browser_ui.html
 COPY agent-service/credential_vault.py /app/credential_vault.py

@@ -1,4 +1,5 @@
 """Private opaque MCP credential tests; synthetic only, no provider requests."""
+import base64
 import pytest
 from starlette.responses import JSONResponse
 from starlette.testclient import TestClient
@@ -71,3 +72,22 @@ def test_duplicate_authorization_headers_rejected(client):
 
 def test_non_ascii_header_rejected(client):
     assert client.post("/mcp", headers=[(b"authorization", b"Bearer \xff")]).status_code == 401
+
+
+def test_render_generated_base64_format_is_accepted_mcp_only(client, monkeypatch):
+    # Synthetic canonical 256-bit format, never a hosted secret.
+    key = base64.b64encode(bytes([251, 255]) * 16).decode("ascii")
+    assert "+" in key and "/" in key and key.endswith("=")
+    monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN", key)
+    assert server._private_token_valid(key)
+    assert client.post("/mcp", headers=bearer(key)).status_code == 200
+    assert client.post("/api/profile/save", headers=bearer(key)).status_code == 401
+    assert client.post("/api/credentials/authorize", headers=bearer(key)).status_code == 401
+    assert client.post("/mcp", headers=bearer(KEY)).status_code == 401
+    monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "false")
+    assert client.post("/mcp", headers=bearer(key)).status_code == 401
+
+
+@pytest.mark.parametrize("key", ["+" * 43 + "==", "/" * 42 + "=", "A" * 42 + "B=", "A" * 43 + "\\n="])
+def test_malformed_padded_base64_not_accepted(key):
+    assert not server._private_token_valid(key)

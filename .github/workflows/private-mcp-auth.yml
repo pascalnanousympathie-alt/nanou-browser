@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           git archive HEAD | docker build --tag nanou-private-ci:local -
-          docker run --rm --network none --entrypoint python nanou-private-ci:local -c 'import server; import advanced_navigation; import private_workspace; import private_workspace_store; assert server.app is not None; print("Private image import PASS")'
+          docker run --rm --network none --entrypoint python nanou-private-ci:local -c 'import server; import advanced_navigation; import private_workspace; import private_workspace_store; import private_profile_store; assert server.app is not None; print("Private image import PASS")'
   private-chromium:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -115,6 +115,13 @@ jobs:
           "$pg_bin/psql" -v ON_ERROR_STOP=1 -f agent-service/private_migrations/001_workspace.sql
           export NANOU_TEST_PRIVATE_WORKSPACE_DSN="host=$base/socket port=54572 user=nanou_workspace_runtime dbname=nanou_browser_private_workspace"
           python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_private_workspace_postgres.py
+          # Separate private profile database and runtime, not the workspace slot.
+          "$pg_bin/createdb" nanou_browser_private_profiles
+          export PGDATABASE=nanou_browser_private_profiles
+          "$pg_bin/psql" -v ON_ERROR_STOP=1 -c 'CREATE ROLE nanou_profile_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+          "$pg_bin/psql" -v ON_ERROR_STOP=1 -f agent-service/private_migrations/002_profiles.sql
+          export NANOU_TEST_PRIVATE_PROFILE_DSN="host=$base/socket port=54572 user=nanou_profile_runtime dbname=nanou_browser_private_profiles"
+          python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_private_profile_postgres.py
 
   private-worker:
     runs-on: ubuntu-24.04
