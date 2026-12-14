@@ -23,12 +23,12 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
 <section class="panel">
 <div class="row">
 <label class="field"><span>URL public (HTTPS)</span><input id="url" type="url" value="https://example.com" autocomplete="off" spellcheck="false"></label>
-<button id="open">Open session</button><button id="go" class="alt">Navigate</button>
-</div><div class="row box"><label class="field"><span>Session ID</span><input id="sid" placeholder="Current browser session ID" autocomplete="off" spellcheck="false"></label><button id="back" class="alt">Back</button><button id="snapshot" class="alt">Inspect</button><button id="screenshot" class="alt">Screenshot</button><button id="close" class="alt">Close</button></div>
+<button id="open">Nouvelle session</button><button id="resume" class="alt">Reprendre</button><button id="go" class="alt">Aller</button>
+</div><div class="row box"><label class="field"><span>Session active (ID)</span><input id="sid" placeholder="Reprendre une session existante" autocomplete="off" spellcheck="false"></label><button id="back" class="alt">Back</button><button id="snapshot" class="alt">Inspect</button><button id="screenshot" class="alt">Screenshot</button><button id="close" class="alt">Close</button></div>
 <div class="row box"><label class="field"><span>Managed tabs</span><select id="tabs"><option value="">Refresh tabs</option></select></label><button id="tabs-list" class="alt">Tabs</button><button id="tabs-open" class="alt">New tab</button><button id="tabs-switch" class="alt">Switch</button><button id="tabs-close" class="alt">Close tab</button><button id="reload" class="alt">Reload (GET)</button></div>
 </section>
 <div class="grid">
-<section class="panel full"><h2>Écran navigateur</h2><div class="preview"><div id="placeholder" class="placeholder">Open a public URL, then press Screenshot. No hidden login data is shown here.</div><img id="shot" alt="Screenshot of the connected Nanou Chromium session"></div></section>
+<section class="panel full"><h2>Écran navigateur</h2><div class="preview"><div id="placeholder" class="placeholder">Reprendre une session ou ouvrir une adresse HTTPS. L\u2019image du navigateur s\u2019affiche après Capture.</div><img id="shot" alt="Screenshot of the connected Nanou Chromium session"></div></section>
 <section class="panel"><h2>Actions navigateur</h2>
 <label class="field"><span>Champ à remplir</span><select id="fields"><option value="">Utiliser Form fields pour détecter les champs</option></select></label>
 <div class="row box"><label class="field"><span>Visible label / css:selector</span><input id="target" placeholder="e.g. Customer name or css:input[name=...]" autocomplete="off"></label></div>
@@ -38,7 +38,7 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
 <small>Login consent, MFA and consequential submissions must be completed by the owner. The server blocks payment/deletion/irreversible submits.</small>
 </section>
 <section class="panel"><h2>Result / Form controls</h2><pre id="result" aria-live="polite">No action yet.</pre></section>
-</div><p class="sub">The host mediates all server tool calls. No API token, cookie, password or OTP is stored in this view. Sessions expire when the browser service restarts.</p>
+</div><p class="sub">The host mediates all server tool calls. No API token, cookie, password or OTP is stored in this view. La reprise ne fonctionne que si la session est encore active sur le serveur. Un redémarrage peut fermer le navigateur; ne relancez pas un login en aveugle.</p>
 </main>
 <script>
 "use strict";
@@ -129,7 +129,7 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
     if (out?.isError) throw new Error(out.content?.find(x=>x.type==="text")?.text || "Tool returned error");
     const data = out?.structuredContent || out?.content?.find(x => x.type === "text")?.text || out;
     if (data?.error) throw new Error(data.error);
-    if (typeof data === "string") { try { return JSON.parse(data); } catch { return data; } }
+    if (typeof data === "string") { let parsed; try { parsed = JSON.parse(data); } catch { return data; } if (parsed?.error) throw new Error(parsed.error); return parsed; }
     return data;
   }
   async function action(fn) {
@@ -141,6 +141,17 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
   function needSid(){ if(!sid()) throw new Error("Open a session first."); return sid(); }
   function needTarget(){ const t=$("target").value.trim(); if(!t) throw new Error("Enter a visible target or css selector."); return t; }
   $("open").onclick = () => action(async () => { const r=await callTool("browser_session_create",{url:$("url").value.trim()}); if(!r.session_id) throw Error(r.error || "No session_id"); clearSessionView(); $("sid").value=r.session_id; result(r); });
+  $("resume").onclick = () => action(async () => {
+    const r = await callTool("browser_session_status",{});
+    if (r.status !== "connected" || !r.session_id) {
+      clearSessionView(); $("sid").value = "";
+      result(r.status === "multiple_sessions" ? "Plusieurs sessions actives : choisir leur ID." : "Aucune session active. Ouvrez une nouvelle session.");
+      return;
+    }
+    clearSessionView(); $("sid").value = r.session_id;
+    await refreshTabs(r.session_id);
+    result({status:"Session reprise", idle_ttl_seconds:r.idle_ttl_seconds});
+  });
   $("go").onclick = () => action(async () => result(await callTool("browser_navigate",{session_id:needSid(),url:$("url").value.trim()})));
   async function refreshTabs(session_id) {
     const data = await callTool("browser_tabs_list", {session_id});

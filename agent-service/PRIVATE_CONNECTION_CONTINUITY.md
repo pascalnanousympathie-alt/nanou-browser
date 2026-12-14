@@ -112,3 +112,6 @@ uses a smaller default viewport. The normal profile remains available on
 larger hosts. No TLS, URL guard, credential, OAuth or permission checks are
 weakened. These admission controls reduce pressure but cannot guarantee that
 a heavy page fits within 512 MiB; actual deployed monitoring remains required.
+
+## Session resumption candidate
+A sole live owner context can be reattached by browser_open_ui() or browser_session_status() without a session ID. Ambiguous sessions are not selected automatically. No login state is extracted or exposed by resume. The panel offers an explicit Reprendre control, clears stale view data, and refreshes managed tabs. NANOU_BROWSER_IDLE_TTL_SECONDS is bounded 1800–28800 seconds, default 1800; this does not survive host restarts or prevent Render sleep. No keep-alive traffic. The current official ChatGPT custom MCP connection documentation supports OAuth, no-auth or mixed auth, not customer-provided static API keys; keep the optional private token disabled for ChatGPT unless host support is documented. Enable offline_access only with exact dedicated IdP client/API refresh grant and owner consent; preserve token expiry. The profile vault remains unintegrated and cannot be claimed restart-persistent.
