@@ -40,7 +40,16 @@ private_workspace = PrivateWorkspace()
 
 SERVICE_NAME = "Nanou Browser Agent"
 MCP_APP_URI = "ui://nanou-browser/control.html"
-SESSION_TTL_SECONDS = 30 * 60
+def _session_idle_ttl_seconds(environ=None) -> int:
+    """Bound owner-configurable idle retention; no artificial keep-alive."""
+    env = os.environ if environ is None else environ
+    raw = env.get("NANOU_BROWSER_IDLE_TTL_SECONDS", "1800")
+    if not isinstance(raw, str) or not raw.isascii() or not raw.isdecimal() or len(raw) > 6:
+        return 1800
+    return max(1800, min(28800, int(raw)))
+
+
+SESSION_TTL_SECONDS = _session_idle_ttl_seconds()
 BROWSER_CONNECT_TIMEOUT_SECONDS = 12
 BROWSER_CONTEXT_CREATE_TIMEOUT_SECONDS = 7
 BROWSER_ROUTE_SETUP_TIMEOUT_SECONDS = 3
@@ -365,6 +374,24 @@ class BrowserPool:
         session = self.get(session_id)
         async with session.lock:
             return await self._status_unlocked(session_id, session)
+
+    async def resume_single(self) -> dict[str, Any]:
+        """Owner-only transport: reattach a sole live context without creating one."""
+        async with self._create_lock:
+            await self._expire_idle_sessions()
+            live = [s for s in self._sessions.values() if not s.page.is_closed()]
+            if len(live) != 1 or self._browser is None or not self._browser.is_connected():
+                return {"status": "no_active_session" if not live or self._browser is None
+                        or not self._browser.is_connected() else "multiple_sessions",
+                        "idle_ttl_seconds": SESSION_TTL_SECONDS}
+            session = live[0]
+            async with session.lock:
+                if self._sessions.get(session.session_id) is not session or session.page.is_closed():
+                    return {"status": "no_active_session", "idle_ttl_seconds": SESSION_TTL_SECONDS}
+                session.last_used_at = time.time()
+                # No page URL, cookie, title or credential needed for panel reattachment.
+                return {"status": "connected", "session_id": session.session_id,
+                        "idle_ttl_seconds": SESSION_TTL_SECONDS}
 
     async def _snapshot_page(self, page: Page) -> dict[str, Any]:
         try:
@@ -1443,6 +1470,9 @@ async def browser_open_ui(session_id: str = "") -> dict[str, Any]:
             return {"session_id": session_id, "url": session["url"], "status": "connected"}
         except ValueError:
             return {"status": "no_active_session", "hint": "Create or provide an active browser session."}
+    recovered = await pool.resume_single()
+    if recovered.get("status") == "connected":
+        return {**recovered, "ui_resource": MCP_APP_URI}
     return {
         "status": "ready",
         "ui_resource": MCP_APP_URI,
@@ -1493,9 +1523,11 @@ async def browser_session_create(url: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-async def browser_session_status(session_id: str) -> dict[str, Any]:
-    """Read the current URL/title and liveness of a previously created browser session."""
+async def browser_session_status(session_id: str = "") -> dict[str, Any]:
+    """Read a session's liveness; omit ID to resume the sole live owner session."""
     try:
+        if not session_id:
+            return await pool.resume_single()
         return await pool.status(session_id)
     except Exception as exc:
         return {"error": str(exc)[:800]}
@@ -1877,6 +1909,7 @@ async def healthz(_: Request) -> Response:
             "oauth_configured": configured_oauth() is not None,
             "autonomous_model_configured": bool(_model_key()),
             "browser_memory_profile": "low" if LOW_MEMORY_MODE else "standard",
+            "browser_idle_ttl_seconds": SESSION_TTL_SECONDS,
             "active_runs": sum(1 for run in runs.records.values() if run.status in ("queued", "running")),
             "run_storage": runs.storage_mode,
             "run_history_retention_days": retention_days(),

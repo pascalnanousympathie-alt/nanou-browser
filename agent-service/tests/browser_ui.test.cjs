@@ -26,7 +26,9 @@ test('MCP panel selects fields without submitting and clears prior session data'
     const result = {hostCapabilities:{serverTools:{}}};
     if (msg.method === 'tools/call') {
       calls.push(msg.params);
-      if (msg.params.name === 'browser_tabs_list') {
+      if (msg.params.name === 'browser_session_status') {
+        result.structuredContent = {status:'connected',session_id:'resumed',idle_ttl_seconds:28800};
+      } else if (msg.params.name === 'browser_tabs_list') {
         result.structuredContent = {tabs:[{tab_id:'tab-a',active:true,title:'First'},{tab_id:'tab-b',active:false,title:'Second'}]};
       } else {
       result.structuredContent = {controls:[
@@ -78,4 +80,9 @@ test('MCP panel selects fields without submitting and clears prior session data'
   fields.sid.oninput();
   assert.equal(fields.tabs.value,'');
   assert.equal(fields.target.value,'');
+  await fields.resume.onclick();
+  assert.equal(fields.sid.value,'resumed');
+  assert.equal(calls[6].name,'browser_session_status');
+  assert.equal(calls[7].name,'browser_tabs_list');
+  assert.equal(fields.tabs.value,'tab-a');
 });

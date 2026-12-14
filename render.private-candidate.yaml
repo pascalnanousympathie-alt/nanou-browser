@@ -16,6 +16,8 @@ services:
         generateValue: true
       - key: NANOU_BROWSER_MEMORY_PROFILE
         value: low
+      - key: NANOU_BROWSER_IDLE_TTL_SECONDS
+        value: "28800"
       - key: NANOU_MAX_SESSIONS
         value: "1"
       - key: NANOU_MAX_CONCURRENT_RUNS
