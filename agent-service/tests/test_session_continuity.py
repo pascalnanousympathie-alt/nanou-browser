@@ -48,3 +48,18 @@ def test_resume_expires_old_context(monkeypatch):
         assert (await pool.resume_single())["status"] == "no_active_session"
         assert closed == [True] and not pool._sessions
     asyncio.run(check())
+
+
+def test_explicit_expired_id_is_not_revived(monkeypatch):
+    async def check():
+        pool = server.BrowserPool()
+        monkeypatch.setattr(server, "pool", pool)
+        expired = time.time()-server.SESSION_TTL_SECONDS-10
+        session = server.BrowserSession("old", None, SimpleNamespace(is_closed=lambda: False),
+                                        last_used_at=expired)
+        pool._sessions["old"] = session
+        result = await server.browser_session_status("old")
+        assert result["status"] == "no_active_session"
+        assert session.last_used_at == expired
+        assert (await server.browser_session_status("unknown"))["status"] == "no_active_session"
+    asyncio.run(check())

@@ -33,6 +33,8 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   const $ = id => document.getElementById(id);
   let seq=1, ready=false, busy=false, ended=false, bootId="", queuedAttach=false, modes=[], currentMode="inline";
   const pending=new Map(), appId="nanou-browser-app";
+  const recoverableReads=new Set(["browser_session_status","browser_tabs_list","browser_screenshot"]);
+  const retryDelay=1500, readTimeout=35000;
   const sid=()=>$("sid").value.trim();
   const status=s=>{$("status").textContent=s;};
   const notice=s=>{$("notice").textContent=s;};
@@ -71,10 +73,21 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
       $("choices").replaceChildren(...(f?.options||[]).map(v=>new Option(v,v)));
     };
   }
+  class BridgeFailure extends Error {
+    constructor(kind, message){super(message);this.kind=kind;}
+  }
+  function bridgeFailure(error){
+    // Only explicit transport statuses from the trusted parent. Do not infer
+    // authentication or transient failure from arbitrary website/tool text.
+    const code=error?.data?.statusCode??error?.data?.status??error?.statusCode??error?.status;
+    if(code===401||code===403)return new BridgeFailure("auth","Connexion refusée. Vérifiez l’autorisation du connecteur.");
+    if([502,503,504].includes(code))return new BridgeFailure("temporary","Service temporairement indisponible.");
+    return new BridgeFailure("unknown","Le chat n’a pas confirmé la réponse du service.");
+  }
   function send(method,params,timeout=60000){
     const id=seq++;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{pending.delete(id);reject(new Error("Le service ne répond pas. Vérifiez la connexion."));},timeout);
+      const timer=setTimeout(()=>{pending.delete(id);reject(new BridgeFailure("temporary","Le service ne répond pas."));},timeout);
       pending.set(id,{resolve,reject,timer});
       window.parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
     });
@@ -91,7 +104,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     const msg=event.data;
     if(Object.prototype.hasOwnProperty.call(msg,"id")&&pending.has(msg.id)){
       const p=pending.get(msg.id);pending.delete(msg.id);clearTimeout(p.timer);
-      if(msg.error)p.reject(new Error(msg.error.message||"Erreur MCP"));else p.resolve(msg.result);
+      if(msg.error)p.reject(bridgeFailure(msg.error));else p.resolve(msg.result);
     }else if(msg.method==="ui/notifications/tool-input"){
       const initial=msg.params?.arguments?.session_id;
       if(typeof initial==="string"&&initial)bootId=initial;
@@ -111,9 +124,20 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   });
   async function rawTool(name,args){
     if(!ready||ended)throw new Error("Connexion MCP indisponible.");
-    const out=await send("tools/call",{name,arguments:args});
-    if(out?.isError)throw new Error("Erreur de l'outil "+name);
-    return out;
+    const safe=recoverableReads.has(name);
+    for(let attempt=0;attempt<(safe?2:1);attempt++){
+      try{
+        const out=await send("tools/call",{name,arguments:args},safe?readTimeout:60000);
+        if(out?.isError)throw new Error("Erreur de l'outil "+name);
+        return out;
+      }catch(e){
+        if(ended||!safe||attempt!==0||e.kind!=="temporary")throw e;
+        status("Service en reprise…");
+        await new Promise(resolve=>setTimeout(resolve,retryDelay));
+        if(ended)throw new Error("Vue fermée");
+      }
+    }
+    throw new Error("Réponse indisponible.");
   }
   function unpack(out){
     let data=out?.structuredContent??out?.content?.find(x=>x.type==="text")?.text??out;
@@ -126,11 +150,16 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     if(busy||ended)return;
     if(!ready){notice("La connexion au chat n'est pas prête.");return;}
     busy=true;notice("");document.querySelectorAll("button").forEach(b=>b.disabled=true);status("En cours...");
-    try{await fn();}
-    catch(e){if(!ended){notice(e.message||"Erreur");result(e.message||"Erreur");}}
+    let success=false;
+    try{await fn();success=true;}
+    catch(e){if(!ended){
+      if(e.kind&&e.kind!=="uncertain"){clearImage();$("session-state").textContent="Session non vérifiée";}
+      status(e.kind==="auth"?"Autorisation requise":"Service ou action à vérifier");
+      notice(e.message||"Erreur");result(e.message||"Erreur");
+    }}
     finally{
       busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);
-      if(!ended){status("Hôte connecté");drainAttach();}
+      if(!ended){if(success)status("Hôte connecté");drainAttach();}
     }
   }
   async function refreshTabs(session_id){
@@ -170,14 +199,27 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   async function attachExisting(id=""){
     let r;
     try{r=await callTool("browser_session_status",id?{session_id:id}:{});}
-    catch(e){if(!ended){clearSession();notice("Session indisponible. Reprendre ou ouvrir une adresse.");}return;}
+    catch(e){
+      if(!ended){
+        clearFields();clearImage();clearTabs();
+        $("session-state").textContent="Session non vérifiée";
+      }
+      // An unavailable transport is not proof that the browser ID expired.
+      throw e;
+    }
     if(ended)return;
     const valid=typeof r?.session_id==="string"&&r.session_id&&
       (id?r.session_id===id&&r.closed===false:r.status==="connected");
     if(!valid){
-      clearSession();
-      notice(r?.status==="multiple_sessions"?"Plusieurs sessions : choisir un ID dans le menu avancé.":"Aucune session active. Saisir une adresse.");
-      return;
+      if(r?.status==="no_active_session"||r?.status==="multiple_sessions"||
+          (id&&r?.session_id===id&&r?.closed===true)){
+        clearSession();
+        notice(r?.status==="multiple_sessions"?"Plusieurs sessions : choisir un ID dans le menu avancé.":"Aucune session active. Saisir une adresse.");
+        return;
+      }
+      clearFields();clearImage();clearTabs();
+      $("session-state").textContent="Session non vérifiée";
+      throw new BridgeFailure("unknown","État de la session non confirmé.");
     }
     clearFields();clearImage();clearTabs();$("sid").value=r.session_id;
     await refreshView(r.session_id);
@@ -190,7 +232,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   }
   async function connect(){
     try{
-      const r=await send("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:appId,version:"0.2.0"},appCapabilities:{availableDisplayModes:["inline","fullscreen"]}},15000);
+      const r=await send("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:appId,version:"0.2.1"},appCapabilities:{availableDisplayModes:["inline","fullscreen"]}},15000);
       if(ended)return;
       if(r?.hostCapabilities&&!r.hostCapabilities.serverTools){status("Outils indisponibles");return;}
       contextChanged(r?.hostContext||{});
@@ -203,16 +245,31 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   function needTarget(){const t=$("target").value.trim();if(!t)throw new Error("Choisir un élément visible.");return t;}
   function needUrl(){const u=$("url").value.trim();if(!u)throw new Error("Saisir une adresse HTTPS.");return u;}
   async function open(){
-    const r=await callTool("browser_session_create",{url:needUrl()});
+    let r;
+    try{r=await callTool("browser_session_create",{url:needUrl()});}
+    catch(e){await reconcileUnknownMutation(e,"");return;}
     if(ended)return;
     if(!r?.session_id)throw new Error("Session non créée.");
     clearFields();clearImage();clearTabs();$("sid").value=r.session_id;
     await refreshView(r.session_id);
   }
+  async function reconcileUnknownMutation(error,id){
+    // A network failure after dispatch leaves the action's outcome unknown.
+    // Recover only by reading current session state; never send the action again.
+    if(error.kind!=="temporary"&&error.kind!=="unknown")throw error;
+    let verified=false;
+    try{await attachExisting(id);verified=true;}
+    catch(e){if(e.kind==="auth")throw e;}
+    if(ended)return;
+    // Keep the fresh read-only result visible even though the write is uncertain.
+    throw new BridgeFailure(verified?"uncertain":"unknown","Action non confirmée. Vérifiez l’état de la page avant de recommencer.");
+  }
   async function change(name,args={}){
     const session_id=needSid();
     clearImage();
-    const r=await callTool(name,{session_id,...args});
+    let r;
+    try{r=await callTool(name,{session_id,...args});}
+    catch(e){await reconcileUnknownMutation(e,session_id);return;}
     if(ended||sid()!==session_id)return;
     if(r?.blocked){notice(r.reason||"Action bloquée");await refreshView(session_id);result(r);return;}
     clearFields();
@@ -248,7 +305,12 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   $("uncheck").onclick=()=>action(()=>change("browser_check",{target:needTarget(),checked:false}));
   for(const dir of ["up","down"])$("scroll-"+dir).onclick=()=>action(()=>change("browser_scroll",{direction:dir,pixels:600}));
   $("screenshot").onclick=()=>action(()=>refreshView(needSid()));
-  $("close").onclick=()=>action(async()=>{const r=await callTool("browser_session_close",{session_id:needSid()});clearSession();result(r);});
+  $("close").onclick=()=>action(async()=>{
+    const id=needSid();let r;
+    try{r=await callTool("browser_session_close",{session_id:id});}
+    catch(e){await reconcileUnknownMutation(e,id);return;}
+    clearSession();result(r);
+  });
   connect();
 })();
 </script></body></html>

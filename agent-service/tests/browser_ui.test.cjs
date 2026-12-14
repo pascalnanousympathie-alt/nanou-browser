@@ -5,7 +5,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const html=fs.readFileSync(path.join(__dirname,"../browser_ui.html"),"utf8");
 
-async function harness({active=false, image=true, fullscreen=true}={}){
+async function harness({active=false, image=true, fullscreen=true, initialStatusFault=null}={}){
   const fields={},calls=[],requests=[];
   class Option{constructor(text,value){Object.assign(this,{text,value});}}
   for(const [,id] of html.matchAll(/ id="([^"]+)"/g)){
@@ -13,6 +13,8 @@ async function harness({active=false, image=true, fullscreen=true}={}){
       replaceChildren(...items){this.items=items;this.value="";},removeAttribute(k){delete this[k];}};
   }
   let receive, current=active?"s1":"", url="https://example.org/actual", selected="tab-a", blocked=false, sends=0;
+  const faults=new Map(), overrides=new Map();
+  if(initialStatusFault!==null)faults.set("browser_session_status",[initialStatusFault]);
   const parent={postMessage(msg){
     if(!msg.id)return;
     requests.push(msg);
@@ -20,6 +22,15 @@ async function harness({active=false, image=true, fullscreen=true}={}){
     if(msg.method==="ui/request-display-mode")result={mode:msg.params.mode};
     if(msg.method==="tools/call"){
       const {name,arguments:a}=msg.params;calls.push(msg.params);
+      const fault=faults.get(name)?.shift();
+      if(fault!==undefined){
+        receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:{code:-32000,data:{status:fault}}}});
+        return;
+      }
+      if(overrides.has(name)){
+        result={structuredContent:overrides.get(name)};
+        receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});return;
+      }
       let v={};
       if(name==="browser_session_status")v=current?(a.session_id?{session_id:current,closed:false}:{status:"connected",session_id:current}):{status:"no_active_session"};
       else if(name==="browser_session_create"){current="s1";url=a.url;v={session_id:current,url};}
@@ -35,10 +46,12 @@ async function harness({active=false, image=true, fullscreen=true}={}){
     }
     receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});
   }};
-  vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,setTimeout,clearTimeout});
-  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,setTimeout:(fn,ms)=>setTimeout(fn,ms===1500?0:ms),clearTimeout});
+  const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
   await settle();
   return {fields,calls,requests,settle,setBlocked:v=>{blocked=v;},countClicks:()=>sends,
+    fail:(name,...codes)=>faults.set(name,codes),expire:()=>{current="";},
+    override:(name,value)=>overrides.set(name,value),
     notify:(method,params)=>receive({source:parent,data:{jsonrpc:"2.0",method,params}})};
 }
 
@@ -89,4 +102,50 @@ test("missing host image is reported and no stale screenshot is displayed",async
   assert.equal(f.shot.src,undefined);assert.equal(f.fullscreen.hidden,true);
   assert.match(f.notice.textContent,/transmis l'image/);
   h.notify("ui/notifications/teardown",{});assert.equal(f.sid.value,"");assert.equal(f.url.value,"");
+});
+
+
+test("cold start retries only a read once; resumes existing ID",async()=>{
+  const h=await harness({active:true,initialStatusFault:503}), f=h.fields;
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.sid.value,"s1");assert.ok(f.shot.src);
+  assert.equal(f.status.textContent,"Hôte connecté");
+});
+
+test("temporary failure preserves known session ID; explicit confirmed expiry clears it",async()=>{
+  const h=await harness({active:true}), f=h.fields;
+  h.fail("browser_session_status",502,504);
+  const n=h.calls.length;await f.resume.onclick();
+  assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_session_status","browser_session_status"]);
+  assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
+  assert.match(f.status.textContent,/vérifier/);
+  h.expire();await f.resume.onclick();
+  assert.equal(f.sid.value,"");assert.equal(f["session-state"].textContent,"Aucune session active");
+});
+
+test("auth denial is never retried or described as connected",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.fail("browser_session_status",401);const n=h.calls.length;
+  await f.resume.onclick();
+  assert.equal(h.calls.length,n+1);assert.equal(f.sid.value,"s1");
+  assert.equal(f.status.textContent,"Autorisation requise");
+});
+
+test("ambiguous navigation is never replayed; reconciliation reads only",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.fail("browser_navigate",504);f.url.value="https://example.org/next";
+  const n=h.calls.length;await f.go.onclick();
+  assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_navigate","browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.match(f.notice.textContent,/Action non confirmée/);
+  assert.equal(f.sid.value,"s1");assert.match(f.status.textContent,/vérifier/);
+  assert.ok(f.shot.src,"verified recovery frame remains visible");
+  assert.match(f["session-state"].textContent,/Session active/);
+});
+
+test("malformed status is not treated as confirmed session expiry",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.override("browser_session_status",{unexpected:true});
+  await f.resume.onclick();
+  assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
+  assert.match(f.notice.textContent,/non confirmé/);
 });

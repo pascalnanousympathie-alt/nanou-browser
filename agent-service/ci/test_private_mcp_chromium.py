@@ -168,6 +168,24 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch, tmp_path):
                         value="synthetic value")["filled"]
             call("browser_click", session_id=sid, target="css:#demo-button")
             assert "Clicked successfully" in call("browser_snapshot", session_id=sid)["text"]
+            # Independent MCP client handshake with the same private credential.
+            # Browser context lives in the server pool, not the transport ID.
+            old_transport = headers.pop("Mcp-Session-Id", None)
+            initial, fresh = rpc("initialize", {
+                "protocolVersion": "2025-03-26", "capabilities": {},
+                "clientInfo": {"name": "private-ci-reconnect", "version": "1"},
+            })
+            new_transport = initial.headers.get("mcp-session-id")
+            assert old_transport and new_transport and old_transport != new_transport
+            headers["Mcp-Session-Id"] = new_transport
+            headers["MCP-Protocol-Version"] = fresh["protocolVersion"]
+            assert c.post("/mcp", headers=headers, json={
+                "jsonrpc": "2.0", "method": "notifications/initialized",
+            }).status_code == 202
+            assert call("browser_session_status")["session_id"] == sid
+            assert "Clicked successfully" in call("browser_snapshot", session_id=sid)["text"]
+            assert c.post("/mcp", headers={k:v for k,v in headers.items() if k!="Authorization"},
+                          json={}).status_code == 401
             first = call("browser_tabs_list", session_id=sid)["tabs"][0]["tab_id"]
             second = call("browser_tab_create", session_id=sid, url=ORIGIN + "/second")["tab_id"]
             assert len(call("browser_tabs_list", session_id=sid)["tabs"]) == 2
