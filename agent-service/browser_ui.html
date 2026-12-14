@@ -1,226 +1,254 @@
 <!doctype html>
-<html lang="mg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nanou Browser MCP App</title>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nanou Browser</title>
 <style>
-:root{color-scheme:dark;--bg:#101114;--panel:#1c1e22;--border:#35383e;--text:#f7f7f8;--dim:#b7bac2;--accent:#ff913d}
+:root{color-scheme:dark;--bg:#141414;--panel:#202020;--line:#383838;--text:#f5f5f5;--muted:#b5b5b5;--accent:#ff913d}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Arial,sans-serif}
-main{max-width:930px;margin:auto;padding:16px}.top{display:flex;align-items:center;gap:10px;margin-bottom:14px}
-.logo{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--accent);color:#181818;font-weight:900}
-h1{font-size:18px;margin:0}.sub{font-size:12px;color:var(--dim)}.status{margin-left:auto;color:var(--accent);font-size:12px}
-.field{display:grid;gap:5px;min-width:0}.field>span{font-size:12px;color:var(--dim)}input,select{width:100%;background:#121315;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px;font:inherit}
-button{border:0;background:var(--accent);color:#191919;border-radius:8px;padding:9px 13px;font-weight:700;cursor:pointer;white-space:nowrap}
-button.alt{background:#343840;color:#fff}button:disabled{opacity:.5;cursor:wait}
-.row{display:flex;gap:8px;align-items:end;flex-wrap:wrap}.row>.field{flex:1;min-width:150px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
-.panel{min-width:0;background:var(--panel);border:1px solid var(--border);padding:12px;border-radius:12px}.panel>h2{font-size:14px;margin:0 0 10px}
-.full{grid-column:1/-1}.preview{background:#fff;color:#111;min-height:180px;display:flex;align-items:center;justify-content:center;overflow:auto;border-radius:7px}
-#shot{display:none;max-width:100%;height:auto}.placeholder{color:#777;padding:25px;text-align:center}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow-y:auto;font:12px/1.45 ui-monospace,monospace;color:var(--dim)}
-small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
-@media(max-width:650px){.grid{grid-template-columns:1fr}.full{grid-column:auto}main{padding:10px}.status{font-size:10px}}
+main{width:100%;min-width:0;padding:8px}.bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:7px 0}.brand{font-weight:700;white-space:nowrap}.brand b{color:var(--accent)}.spacer{flex:1}.muted{font-size:12px;color:var(--muted)}.status{font-size:12px;color:var(--accent)}.tabs{display:flex;gap:6px;align-items:center;padding:6px 0}.tabs select{flex:1;min-width:0}
+input,select{min-width:0;background:#181818;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit}button{background:#303030;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}button.primary{background:var(--accent);color:#161616;border-color:transparent}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#url{flex:1;min-width:100px;width:100%}.viewport{background:#ececec;color:#252525;border:1px solid var(--line);border-radius:10px;min-height:240px;height:clamp(240px,62vh,760px);display:flex;align-items:center;justify-content:center;overflow:auto;position:relative}.viewport img{display:none;width:100%;height:100%;object-fit:contain}.empty{max-width:340px;text-align:center;padding:24px;font-size:14px}.empty strong{display:block;font-size:18px;margin-bottom:6px}.footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}
+details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;color:var(--muted);font-weight:600}.advanced{display:grid;gap:9px;padding:10px 0}.field{display:grid;gap:4px;min-width:0}.field>span{font-size:12px;color:var(--muted)}.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow-y:auto;font:12px/1.4 ui-monospace,monospace;color:var(--muted);margin:0}#notice{font-size:12px;min-height:18px;color:var(--muted);overflow-wrap:anywhere}small{color:var(--muted)}
+@media(max-width:520px){main{padding:6px}.bar{gap:5px}.brand{font-size:13px}.viewport{height:clamp(230px,55vh,620px)}button{padding:7px 8px;font-size:12px}}
 </style></head><body><main>
-<div class="top"><div class="logo">N</div><div><h1>Nanou Browser Agent</h1><div class="sub">MCP App · ChatGPT / compatible hosts</div></div><div id="status" class="status" role="status">Connecting...</div></div>
-<section class="panel">
-<div class="row">
-<label class="field"><span>URL public (HTTPS)</span><input id="url" type="url" value="https://example.com" autocomplete="off" spellcheck="false"></label>
-<button id="open">Nouvelle session</button><button id="resume" class="alt">Reprendre</button><button id="go" class="alt">Aller</button>
-</div><div class="row box"><label class="field"><span>Session active (ID)</span><input id="sid" placeholder="Reprendre une session existante" autocomplete="off" spellcheck="false"></label><button id="back" class="alt">Back</button><button id="snapshot" class="alt">Inspect</button><button id="screenshot" class="alt">Screenshot</button><button id="close" class="alt">Close</button></div>
-<div class="row box"><label class="field"><span>Managed tabs</span><select id="tabs"><option value="">Refresh tabs</option></select></label><button id="tabs-list" class="alt">Tabs</button><button id="tabs-open" class="alt">New tab</button><button id="tabs-switch" class="alt">Switch</button><button id="tabs-close" class="alt">Close tab</button><button id="reload" class="alt">Reload (GET)</button></div>
-</section>
-<div class="grid">
-<section class="panel full"><h2>Écran navigateur</h2><div class="preview"><div id="placeholder" class="placeholder">Reprendre une session ou ouvrir une adresse HTTPS. L\u2019image du navigateur s\u2019affiche après Capture.</div><img id="shot" alt="Screenshot of the connected Nanou Chromium session"></div></section>
-<section class="panel"><h2>Actions navigateur</h2>
-<label class="field"><span>Champ à remplir</span><select id="fields"><option value="">Utiliser Form fields pour détecter les champs</option></select></label>
-<div class="row box"><label class="field"><span>Visible label / css:selector</span><input id="target" placeholder="e.g. Customer name or css:input[name=...]" autocomplete="off"></label></div>
-<div class="row box"><label class="field"><span>Texte / option (no passwords, OTPs or API keys)</span><datalist id="choices"></datalist><input list="choices" id="value" placeholder="Value to type" autocomplete="off"></label></div>
-<div class="actions"><button id="fill">Fill</button><button id="click" class="alt">Click</button><button id="select" class="alt">Select</button><button id="check" class="alt">Check</button><button id="uncheck" class="alt">Uncheck</button></div>
-<div class="actions"><button id="scroll-up" class="alt">Scroll up</button><button id="scroll-down" class="alt">Scroll down</button><button id="controls" class="alt">Form fields</button></div>
-<small>Login consent, MFA and consequential submissions must be completed by the owner. The server blocks payment/deletion/irreversible submits.</small>
-</section>
-<section class="panel"><h2>Result / Form controls</h2><pre id="result" aria-live="polite">No action yet.</pre></section>
-</div><p class="sub">The host mediates all server tool calls. No API token, cookie, password or OTP is stored in this view. La reprise ne fonctionne que si la session est encore active sur le serveur. Un redémarrage peut fermer le navigateur; ne relancez pas un login en aveugle.</p>
+<header class="bar"><div class="brand"><b>N</b> Nanou Browser</div><div class="spacer"></div><span id="status" class="status" role="status">Connexion au chat...</span><button id="fullscreen" hidden title="Agrandir">Agrandir</button></header>
+<div class="tabs"><select id="tabs" aria-label="Onglets"><option value="">Aucun onglet</option></select><button id="tabs-open" title="Nouvel onglet">+</button><button id="tabs-close" title="Fermer l'onglet">Fermer</button></div>
+<div class="bar"><button id="back" title="Page précédente" aria-label="Page précédente">&#8592;</button><button id="reload" title="Actualiser (GET)" aria-label="Actualiser">&#8635;</button><input id="url" type="url" placeholder="Saisir une adresse HTTPS" aria-label="Adresse du navigateur" autocomplete="off" spellcheck="false"><button id="go" class="primary">Aller</button><button id="resume">Reprendre</button></div>
+<section class="viewport" aria-label="Écran du navigateur"><div id="placeholder" class="empty"><strong>Aucune image</strong>La page s'affiche automatiquement après ouverture ou reprise d'une session.</div><img id="shot" alt="Vue du navigateur Chromium"></section>
+<div class="footer"><span id="session-state" class="muted">Session non vérifiée</span><div class="spacer"></div><button id="scroll-up" title="Défiler vers le haut">&#8593;</button><button id="scroll-down" title="Défiler vers le bas">&#8595;</button><button id="screenshot">Rafraîchir la vue</button></div>
+<div id="notice" role="status" aria-live="polite"></div>
+<details id="advanced"><summary>Menu avancé</summary><div class="advanced">
+<div class="actions"><button id="open">Nouvelle session</button><button id="close">Fermer la session</button><button id="tabs-list">Actualiser les onglets</button><button id="tabs-switch">Choisir l'onglet</button><button id="snapshot">Inspecter</button><button id="controls">Champs du formulaire</button></div>
+<label class="field"><span>ID de session (diagnostic)</span><input id="sid" autocomplete="off" spellcheck="false" placeholder="ID d'une session existante"></label>
+<label class="field"><span>Champ détecté</span><select id="fields"><option value="">Sélectionner un champ</option></select></label>
+<label class="field"><span>Élément visible ou sélecteur CSS</span><input id="target" autocomplete="off"></label>
+<label class="field"><span>Texte ou option — aucun secret ni code de vérification</span><datalist id="choices"></datalist><input id="value" list="choices" autocomplete="off"></label>
+<div class="actions"><button id="fill">Remplir</button><button id="click">Cliquer</button><button id="select">Sélectionner</button><button id="check">Cocher</button><button id="uncheck">Décocher</button></div>
+<pre id="result" aria-live="polite"></pre>
+<small>Les captures sont actualisées après les actions, pas un flux vidéo. Le login et les opérations sensibles exigent une prise de contrôle sécurisée. Une session ne survit pas forcément à un redémarrage. Les paramètres sensibles de l'adresse ne sont pas affichés.</small>
+</div></details>
 </main>
 <script>
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
-  let seq = 1, ready = false, busy = false;
-  const pending = new Map(), appId = "nanou-browser-app";
-  const status = message => { $("status").textContent = message; };
-  const result = value => { $("result").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2); };
-  const sid = () => $("sid").value.trim();
-  function clearView() {
-    $("fields").onchange = null;
-    $("fields").replaceChildren(new Option("Sélectionner un champ", ""));
+  let seq=1, ready=false, busy=false, ended=false, bootId="", queuedAttach=false, modes=[], currentMode="inline";
+  const pending=new Map(), appId="nanou-browser-app";
+  const sid=()=>$("sid").value.trim();
+  const status=s=>{$("status").textContent=s;};
+  const notice=s=>{$("notice").textContent=s;};
+  const result=v=>{$("result").textContent=typeof v==="string"?v:JSON.stringify(v,null,2);};
+  function clearFields(){
+    $("fields").onchange=null;
+    $("fields").replaceChildren(new Option("Sélectionner un champ",""));
     $("choices").replaceChildren();
-    $("value").value = $("target").value = "";
+    $("value").value=$("target").value="";
+  }
+  function clearImage(){
     $("shot").removeAttribute("src");
-    $("shot").style.display = "none";
-    $("placeholder").style.display = "block";
-    result("");
+    $("shot").style.display="none";
+    $("placeholder").style.display="block";
   }
-  function clearTabs() {
-    $("tabs").replaceChildren(new Option("Refresh tabs", ""));
+  function clearTabs(){$("tabs").replaceChildren(new Option("Aucun onglet",""));}
+  function clearSession(){
+    clearFields();clearImage();clearTabs();$("sid").value="";$("url").value="";
+    $("session-state").textContent="Aucune session active";
   }
-  function clearSessionView() { clearView(); clearTabs(); }
-  $("sid").oninput = clearSessionView;
-  $("target").oninput = () => {
-    $("choices").replaceChildren();
-    $("fields").value = "";
-  };
-  function showFields(data) {
-    const controls = data.controls || [];
-    const labels = controls.map(c => (c.label || c.name || "").trim());
-    controls.forEach((c, i) => {
-      const label = labels[i];
-      if (c.disabled || !label || /^(css:|text:)/i.test(label) ||
-          /^(password|file|hidden|submit|reset|button|image)$/i.test(c.type) ||
-          /pass(word|code)|otp|mot de passe|secret|token|api.?key|cvv|cvc/i.test(label+" "+c.name) ||
-          labels.some((other,j) => i !== j && other.toLowerCase().includes(label.toLowerCase()))) return;
-      $("fields").add(new Option(label + (c.required ? " *" : ""), String(i)));
+  function showFields(data){
+    clearFields();
+    const controls=Array.isArray(data.controls)?data.controls:[];
+    const labels=controls.map(c=>(c.label||c.name||"").trim());
+    controls.forEach((c,i)=>{
+      const label=labels[i];
+      if(c.disabled||!label||/^(css:|text:)/i.test(label)||
+         /^(password|file|hidden|submit|reset|button|image)$/i.test(c.type)||
+         /pass(word|code)|otp|mot de passe|secret|token|api.?key|cvv|cvc/i.test(label+" "+c.name)||
+         labels.some((other,j)=>i!==j&&other.toLowerCase().includes(label.toLowerCase())))return;
+      $("fields").add(new Option(label+(c.required?" *":""),String(i)));
     });
-    $("fields").onchange = () => {
-      const index = $("fields").value;
-      const field = index === "" ? null : controls[Number(index)];
-      $("target").value = field ? labels[Number(index)] : "";
-      $("value").value = "";
-      $("choices").replaceChildren(...(field?.options || []).map(v => new Option(v, v)));
+    $("fields").onchange=()=>{
+      const index=$("fields").value, f=index===""?null:controls[Number(index)];
+      $("target").value=f?labels[Number(index)]:"";$("value").value="";
+      $("choices").replaceChildren(...(f?.options||[]).map(v=>new Option(v,v)));
     };
   }
-  function send(method, params, timeout = 60000) {
-    const id = seq++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error("MCP host did not respond.")); }, timeout);
-      pending.set(id, {resolve, reject, timer});
-      window.parent.postMessage({jsonrpc:"2.0", id, method, params}, "*");
+  function send(method,params,timeout=60000){
+    const id=seq++;
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{pending.delete(id);reject(new Error("Le service ne répond pas. Vérifiez la connexion."));},timeout);
+      pending.set(id,{resolve,reject,timer});
+      window.parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
     });
   }
-  window.addEventListener("message", event => {
-    if (event.source !== window.parent || !event.data || event.data.jsonrpc !== "2.0") return;
-    const msg = event.data;
-    if (Object.prototype.hasOwnProperty.call(msg, "id") && pending.has(msg.id)) {
-      const p = pending.get(msg.id); pending.delete(msg.id); clearTimeout(p.timer);
-      if (msg.error) p.reject(new Error(msg.error.message || "MCP error")); else p.resolve(msg.result);
-    } else if (msg.method === "ui/notifications/tool-input") {
-      const initial = msg.params?.arguments?.session_id;
-      if (typeof initial === "string" && initial && initial !== sid()) { clearSessionView(); $("sid").value = initial; }
-    } else if (msg.method === "ui/notifications/tool-result") {
-      const initial = msg.params?.structuredContent?.session_id;
-      if (typeof initial === "string" && initial && initial !== sid()) { clearSessionView(); $("sid").value = initial; }
-    } else if (msg.method === "ui/notifications/teardown") {
-      for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error("View closed")); }
-      pending.clear(); clearSessionView(); $("sid").value = ""; ready = false; status("Disconnected");
+  function contextChanged(ctx){
+    if(Array.isArray(ctx?.availableDisplayModes))modes=ctx.availableDisplayModes;
+    if(typeof ctx?.displayMode==="string")currentMode=ctx.displayMode;
+    const next=currentMode==="fullscreen"?"inline":"fullscreen";
+    $("fullscreen").hidden=!modes.includes(next);
+    $("fullscreen").textContent=currentMode==="fullscreen"?"Réduire":"Agrandir";
+  }
+  window.addEventListener("message",event=>{
+    if(event.source!==window.parent||event.data?.jsonrpc!=="2.0")return;
+    const msg=event.data;
+    if(Object.prototype.hasOwnProperty.call(msg,"id")&&pending.has(msg.id)){
+      const p=pending.get(msg.id);pending.delete(msg.id);clearTimeout(p.timer);
+      if(msg.error)p.reject(new Error(msg.error.message||"Erreur MCP"));else p.resolve(msg.result);
+    }else if(msg.method==="ui/notifications/tool-input"){
+      const initial=msg.params?.arguments?.session_id;
+      if(typeof initial==="string"&&initial)bootId=initial;
+    }else if(msg.method==="ui/notifications/tool-result"){
+      const data=msg.params?.structuredContent;
+      if(typeof data?.session_id==="string"&&data.session_id){
+        bootId=data.session_id;
+        if(ready&&bootId!==sid()){queuedAttach=true;drainAttach();}
+      }
+    }else if(msg.method==="ui/notifications/host-context-changed"){
+      contextChanged(msg.params||{});
+    }else if(msg.method==="ui/notifications/teardown"){
+      ended=true;ready=false;queuedAttach=false;
+      for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error("Vue fermée"));}
+      pending.clear();clearSession();status("Vue fermée");
     }
   });
-  async function connect() {
-    try {
-      const resp = await send("ui/initialize", {protocolVersion:"2026-01-26", appInfo:{name:appId, version:"0.1.0"}, appCapabilities:{}}, 15000);
-      if (resp && resp.hostCapabilities && !resp.hostCapabilities.serverTools) {
-        status("Tools unavailable in host"); return;
-      }
-      window.parent.postMessage({jsonrpc:"2.0", method:"ui/notifications/initialized"}, "*");
-      ready = true; status("Connected");
-    } catch (err) { status("Host unavailable"); result(String(err)); }
+  async function rawTool(name,args){
+    if(!ready||ended)throw new Error("Connexion MCP indisponible.");
+    const out=await send("tools/call",{name,arguments:args});
+    if(out?.isError)throw new Error("Erreur de l'outil "+name);
+    return out;
   }
-  async function callTool(name, args) {
-    if (!ready) throw new Error("MCP App host is not connected.");
-    if (["browser_navigate", "browser_click"].includes(name)) clearView();
-    const out = await send("tools/call", {name, arguments:args});
-    if (out?.isError) throw new Error(out.content?.find(x=>x.type==="text")?.text || "Tool returned error");
-    const data = out?.structuredContent || out?.content?.find(x => x.type === "text")?.text || out;
-    if (data?.error) throw new Error(data.error);
-    if (typeof data === "string") { let parsed; try { parsed = JSON.parse(data); } catch { return data; } if (parsed?.error) throw new Error(parsed.error); return parsed; }
+  function unpack(out){
+    let data=out?.structuredContent??out?.content?.find(x=>x.type==="text")?.text??out;
+    if(typeof data==="string"){try{data=JSON.parse(data);}catch{return data;}}
+    if(data?.error)throw new Error(data.error);
     return data;
   }
-  async function action(fn) {
-    if (busy) return;
-    busy = true; document.querySelectorAll("button").forEach(b => b.disabled = true); status("Working...");
-    try { await fn(); status("Ready"); } catch(e) { status("Error"); result(e.message || String(e)); }
-    finally { busy = false; document.querySelectorAll("button").forEach(b => b.disabled = false); }
+  async function callTool(name,args){return unpack(await rawTool(name,args));}
+  async function action(fn){
+    if(busy||ended)return;
+    if(!ready){notice("La connexion au chat n'est pas prête.");return;}
+    busy=true;notice("");document.querySelectorAll("button").forEach(b=>b.disabled=true);status("En cours...");
+    try{await fn();}
+    catch(e){if(!ended){notice(e.message||"Erreur");result(e.message||"Erreur");}}
+    finally{
+      busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);
+      if(!ended){status("Hôte connecté");drainAttach();}
+    }
   }
-  function needSid(){ if(!sid()) throw new Error("Open a session first."); return sid(); }
-  function needTarget(){ const t=$("target").value.trim(); if(!t) throw new Error("Enter a visible target or css selector."); return t; }
-  $("open").onclick = () => action(async () => { const r=await callTool("browser_session_create",{url:$("url").value.trim()}); if(!r.session_id) throw Error(r.error || "No session_id"); clearSessionView(); $("sid").value=r.session_id; result(r); });
-  $("resume").onclick = () => action(async () => {
-    const r = await callTool("browser_session_status",{});
-    if (r.status !== "connected" || !r.session_id) {
-      clearSessionView(); $("sid").value = "";
-      result(r.status === "multiple_sessions" ? "Plusieurs sessions actives : choisir leur ID." : "Aucune session active. Ouvrez une nouvelle session.");
+  async function refreshTabs(session_id){
+    const data=await callTool("browser_tabs_list",{session_id});
+    if(ended||sid()!==session_id)return false;
+    clearTabs();
+    const tabs=Array.isArray(data.tabs)?data.tabs:[];
+    for(const tab of tabs){
+      $("tabs").add(new Option((tab.active?"• ":"")+(tab.title||tab.url||"Onglet"),tab.tab_id));
+      if(tab.active){$("tabs").value=tab.tab_id;$("url").value=tab.url||"";}
+    }
+    $("session-state").textContent="Session active · "+tabs.length+" onglet(s)";
+    result(data);
+    return true;
+  }
+  async function capture(session_id){
+    clearImage();
+    const r=await rawTool("browser_screenshot",{session_id});
+    if(ended||sid()!==session_id)return;
+    const img=r?.content?.find(x=>x.type==="image"&&x.mimeType==="image/png");
+    if(!img||typeof img.data!=="string"||!img.data||img.data.length>12*1024*1024){
+      unpack(r);
+      throw new Error("Le chat n'a pas transmis l'image. Utilisez Rafraîchir la vue.");
+    }
+    $("shot").src="data:image/png;base64,"+img.data;
+    $("shot").style.display="block";$("placeholder").style.display="none";
+  }
+  async function refreshView(session_id){
+    clearImage();
+    try{
+      if(await refreshTabs(session_id))await capture(session_id);
+    }catch(e){
+      if(!ended&&sid()===session_id){clearImage();$("session-state").textContent="Session ou vue à vérifier";}
+      throw e;
+    }
+  }
+  async function attachExisting(id=""){
+    let r;
+    try{r=await callTool("browser_session_status",id?{session_id:id}:{});}
+    catch(e){if(!ended){clearSession();notice("Session indisponible. Reprendre ou ouvrir une adresse.");}return;}
+    if(ended)return;
+    const valid=typeof r?.session_id==="string"&&r.session_id&&
+      (id?r.session_id===id&&r.closed===false:r.status==="connected");
+    if(!valid){
+      clearSession();
+      notice(r?.status==="multiple_sessions"?"Plusieurs sessions : choisir un ID dans le menu avancé.":"Aucune session active. Saisir une adresse.");
       return;
     }
-    clearSessionView(); $("sid").value = r.session_id;
-    await refreshTabs(r.session_id);
-    result({status:"Session reprise", idle_ttl_seconds:r.idle_ttl_seconds});
-  });
-  $("go").onclick = () => action(async () => result(await callTool("browser_navigate",{session_id:needSid(),url:$("url").value.trim()})));
-  async function refreshTabs(session_id) {
-    const data = await callTool("browser_tabs_list", {session_id});
-    if (sid() !== session_id) return;
-    clearTabs();
-    for (const tab of (data.tabs || [])) {
-      $("tabs").add(new Option((tab.active ? "● " : "") + (tab.title || tab.url || "Tab"), tab.tab_id));
-      if (tab.active) $("tabs").value = tab.tab_id;
-    }
-    result(data);
+    clearFields();clearImage();clearTabs();$("sid").value=r.session_id;
+    await refreshView(r.session_id);
   }
-  function needTab(){ const t=$("tabs").value; if(!t) throw new Error("Refresh and select a tab first."); return t; }
-  $("tabs-list").onclick = () => action(async () => refreshTabs(needSid()));
-  $("tabs-open").onclick = () => action(async () => {
-    const session_id = needSid();
-    clearSessionView();
-    await callTool("browser_tab_create",{session_id,url:$("url").value.trim()});
-    if (sid() === session_id) await refreshTabs(session_id);
+  function drainAttach(){
+    if(!ready||ended||busy||!queuedAttach)return;
+    queuedAttach=false;
+    const id=bootId;bootId="";
+    void action(()=>attachExisting(id));
+  }
+  async function connect(){
+    try{
+      const r=await send("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:appId,version:"0.2.0"},appCapabilities:{availableDisplayModes:["inline","fullscreen"]}},15000);
+      if(ended)return;
+      if(r?.hostCapabilities&&!r.hostCapabilities.serverTools){status("Outils indisponibles");return;}
+      contextChanged(r?.hostContext||{});
+      window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"},"*");
+      ready=true;status("Hôte connecté");queuedAttach=true;drainAttach();
+    }catch(e){if(!ended){status("Connexion indisponible");notice(e.message||"Erreur de connexion");}}
+  }
+  function needSid(){if(!sid())throw new Error("Reprendre ou ouvrir une session.");return sid();}
+  function needTab(){const t=$("tabs").value;if(!t)throw new Error("Choisir un onglet.");return t;}
+  function needTarget(){const t=$("target").value.trim();if(!t)throw new Error("Choisir un élément visible.");return t;}
+  function needUrl(){const u=$("url").value.trim();if(!u)throw new Error("Saisir une adresse HTTPS.");return u;}
+  async function open(){
+    const r=await callTool("browser_session_create",{url:needUrl()});
+    if(ended)return;
+    if(!r?.session_id)throw new Error("Session non créée.");
+    clearFields();clearImage();clearTabs();$("sid").value=r.session_id;
+    await refreshView(r.session_id);
+  }
+  async function change(name,args={}){
+    const session_id=needSid();
+    clearImage();
+    const r=await callTool(name,{session_id,...args});
+    if(ended||sid()!==session_id)return;
+    if(r?.blocked){notice(r.reason||"Action bloquée");await refreshView(session_id);result(r);return;}
+    clearFields();
+    await refreshView(session_id);
+    result(r);
+  }
+  $("sid").oninput=()=>{clearFields();clearImage();clearTabs();$("session-state").textContent="ID à vérifier";};
+  $("target").oninput=()=>{$("choices").replaceChildren();$("fields").value="";};
+  $("fullscreen").onclick=()=>action(async()=>{
+    const next=currentMode==="fullscreen"?"inline":"fullscreen";
+    if(!modes.includes(next)){notice("Ce mode n'est pas disponible dans ce chat.");return;}
+    const r=await send("ui/request-display-mode",{mode:next},15000);
+    if(r?.mode)contextChanged({displayMode:r.mode});
+    if(r?.mode!==next)notice("Le chat n'a pas accepté ce mode d'affichage.");
   });
-  $("tabs-switch").onclick = () => action(async () => {
-    const session_id = needSid(), tab_id = needTab();
-    clearSessionView();
-    await callTool("browser_tab_switch",{session_id,tab_id});
-    if (sid() === session_id) await refreshTabs(session_id);
-  });
-  $("tabs-close").onclick = () => action(async () => {
-    const session_id = needSid(), tab_id = needTab();
-    clearSessionView();
-    await callTool("browser_tab_close",{session_id,tab_id});
-    if (sid() === session_id) await refreshTabs(session_id);
-  });
-  $("reload").onclick = () => action(async () => {
-    const session_id = needSid();
-    clearView();
-    result(await callTool("browser_reload",{session_id}));
-  });
-  $("snapshot").onclick = () => action(async () => result(await callTool("browser_snapshot",{session_id:needSid()})));
-  $("back").onclick = () => action(async () => {
-    const session_id = needSid();
-    clearView();
-    result(await callTool("browser_back", {session_id}));
-  });
-  $("controls").onclick = () => action(async () => {
-    const session_id = needSid();
-    clearView();
-    const data = await callTool("browser_form_controls", {session_id});
-    if (sid() !== session_id) return;
-    showFields(data);
-    result(data);
-  });
-  $("fill").onclick = () => action(async () => result(await callTool("browser_fill",{session_id:needSid(),target:needTarget(),value:$("value").value})));
-  $("click").onclick = () => action(async () => result(await callTool("browser_click",{session_id:needSid(),target:needTarget()})));
-  $("select").onclick = () => action(async () => result(await callTool("browser_select",{session_id:needSid(),target:needTarget(),option:$("value").value})));
-  $("check").onclick = () => action(async () => result(await callTool("browser_check",{session_id:needSid(),target:needTarget(),checked:true})));
-  $("uncheck").onclick = () => action(async () => result(await callTool("browser_check",{session_id:needSid(),target:needTarget(),checked:false})));
-  for (const dir of ["up","down"]) $( "scroll-"+dir ).onclick = () => action(async () => result(await callTool("browser_scroll",{session_id:needSid(),direction:dir,pixels:600})));
-  $("close").onclick = () => action(async () => { const r=await callTool("browser_session_close",{session_id:needSid()}); clearSessionView(); $("sid").value=""; result(r); });
-  $("screenshot").onclick = () => action(async () => {
-    // Image tool results travel as MCP content. Never render arbitrary HTML from a website.
-    const session_id = needSid();
-    const r = await send("tools/call",{name:"browser_screenshot",arguments:{session_id}});
-    if (sid() !== session_id) return;
-    if (r?.isError) throw new Error("Screenshot tool failed");
-    const img=r?.content?.find(x => x.type === "image" && x.mimeType === "image/png");
-    if (!img || !img.data) throw new Error("The host did not forward the PNG screenshot.");
-    $("shot").src = "data:image/png;base64,"+img.data;
-    $("shot").style.display="block"; $("placeholder").style.display="none";
-    result({screenshot:"received", mimeType:"image/png"});
-  });
+  $("open").onclick=()=>action(open);
+  $("resume").onclick=()=>action(()=>attachExisting(sid()));
+  $("go").onclick=()=>action(()=>sid()?change("browser_navigate",{url:needUrl()}):open());
+  $("url").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("go").onclick();}};
+  $("back").onclick=()=>action(()=>change("browser_back"));
+  $("reload").onclick=()=>action(()=>change("browser_reload"));
+  $("tabs-list").onclick=()=>action(()=>refreshView(needSid()));
+  $("tabs-open").onclick=()=>action(()=>change("browser_tab_create",{url:needUrl()}));
+  $("tabs-switch").onclick=()=>action(()=>change("browser_tab_switch",{tab_id:needTab()}));
+  $("tabs").onchange=$("tabs-switch").onclick;
+  $("tabs-close").onclick=()=>action(()=>change("browser_tab_close",{tab_id:needTab()}));
+  $("snapshot").onclick=()=>action(async()=>result(await callTool("browser_snapshot",{session_id:needSid()})));
+  $("controls").onclick=()=>action(async()=>{const data=await callTool("browser_form_controls",{session_id:needSid()});showFields(data);result(data);});
+  $("fill").onclick=()=>action(()=>change("browser_fill",{target:needTarget(),value:$("value").value}));
+  $("click").onclick=()=>action(()=>change("browser_click",{target:needTarget()}));
+  $("select").onclick=()=>action(()=>change("browser_select",{target:needTarget(),option:$("value").value}));
+  $("check").onclick=()=>action(()=>change("browser_check",{target:needTarget(),checked:true}));
+  $("uncheck").onclick=()=>action(()=>change("browser_check",{target:needTarget(),checked:false}));
+  for(const dir of ["up","down"])$("scroll-"+dir).onclick=()=>action(()=>change("browser_scroll",{direction:dir,pixels:600}));
+  $("screenshot").onclick=()=>action(()=>refreshView(needSid()));
+  $("close").onclick=()=>action(async()=>{const r=await callTool("browser_session_close",{session_id:needSid()});clearSession();result(r);});
   connect();
 })();
 </script></body></html>

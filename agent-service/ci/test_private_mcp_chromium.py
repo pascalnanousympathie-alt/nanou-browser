@@ -155,6 +155,10 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
                 _, refused = rpc("tools/call", {"name": name, "arguments": arguments})
                 assert "Low-memory profile" in refused["structuredContent"]["error"]
             assert opened["title"] == "Nanou private QA"
+            resumed = call("browser_open_ui")
+            assert resumed["session_id"] == sid and resumed["status"] == "connected"
+            assert call("browser_session_status", session_id=sid)["closed"] is False
+            assert call("browser_tabs_list", session_id=sid)["tabs"][0]["url"] == ORIGIN + "/"
             assert "Nanou private QA" in call("browser_snapshot", session_id=sid)["text"]
             assert call("browser_fill", session_id=sid, target="css:#demo",
                         value="synthetic value")["filled"]
