@@ -27,7 +27,11 @@ window.addEventListener('message',e=>{
    return;
  }
  const name=m.params.name;window.calls.push(name);
- if(name==='browser_session_status')post({structuredContent:{session_id:'fixture-session',url:'https://academy.example/',title:'Académie - fixture',closed:false}});
+ if(name==='browser_session_status'){
+   const data={session_id:'fixture-session',url:'https://academy.example/',title:'Académie - fixture',closed:false};
+   if(!m.params.arguments?.session_id)data.status='connected';
+   post({structuredContent:data});
+ }
  else if(name==='browser_tabs_list')post({structuredContent:{session_id:'fixture-session',tabs:[{tab_id:'fixture-tab',active:true,url:'https://academy.example/',title:'Fixture QA'}]}});
  else if(name==='browser_screenshot')post({content:[{type:'image',mimeType:'image/png',data:window.fixturePNG}]});
  else if(name==='browser_scroll')post({structuredContent:{session_id:'fixture-session',scrolled:true}});
@@ -52,6 +56,11 @@ def test_browser_panel_layout_and_auto_attach():
             page.set_content(PARENT)
             page.evaluate("({html,png})=>{window.fixturePNG=png;document.getElementById('view').srcdoc=html;}", {"html": HTML, "png": image})
             frame = page.frame_locator("#view")
+            # Preserve actionable bridge diagnostics rather than just the address.
+            try:
+                expect(frame.locator("#status")).to_have_text("Hôte connecté")
+            except AssertionError as exc:
+                raise AssertionError(f"panel bridge calls={page.evaluate('window.calls')}; status={frame.locator('#status').inner_text()}; notice={frame.locator('#notice').inner_text()}") from exc
             expect(frame.locator("#url")).to_have_value("https://academy.example/")
             expect(frame.locator("#shot")).to_be_visible()
             expect(frame.locator("#status")).to_have_text("Hôte connecté")
