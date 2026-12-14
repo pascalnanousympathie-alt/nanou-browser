@@ -1,8 +1,7 @@
 """Contract tests for Nanou Browser MCP Apps visual control resource.
 
-An attached session is hydrated with read-only status and screenshot calls.
-Existing browser and credential policies remain enforced by the server tools;
-mutating actions still require explicit user controls.
+The view is passive until the user clicks a control; existing browser and
+credential policies remain enforced by the server tools.
 """
 import asyncio
 import server
@@ -57,3 +56,200 @@ def test_open_ui_bootstrap_can_be_called_without_browser_or_secrets():
         "ui_resource": server.MCP_APP_URI,
         "hint": "Use the controls to create a Chromium session, inspect and fill a public web page.",
     }
+
+
+# Deployed OAuth Interactive Preview surface at 8ebc3535.
+PREVIEW_PARAMETERS = {
+    "browser_open_ui": [
+        "session_id"
+    ],
+    "browser_search": [
+        "query",
+        "max_results",
+        "recency",
+        "category"
+    ],
+    "browser_fetch": [
+        "url",
+        "max_chars"
+    ],
+    "browser_fetch_many": [
+        "urls",
+        "max_chars"
+    ],
+    "browser_session_create": [
+        "url"
+    ],
+    "browser_session_status": [
+        "session_id"
+    ],
+    "browser_navigate": [
+        "session_id",
+        "url"
+    ],
+    "browser_snapshot": [
+        "session_id"
+    ],
+    "browser_click": [
+        "session_id",
+        "target"
+    ],
+    "browser_fill": [
+        "session_id",
+        "target",
+        "value"
+    ],
+    "browser_press": [
+        "session_id",
+        "target",
+        "key"
+    ],
+    "browser_wait": [
+        "session_id",
+        "seconds"
+    ],
+    "browser_back": [
+        "session_id"
+    ],
+    "browser_form_controls": [
+        "session_id"
+    ],
+    "browser_select": [
+        "session_id",
+        "target",
+        "option"
+    ],
+    "browser_check": [
+        "session_id",
+        "target",
+        "checked"
+    ],
+    "browser_scroll": [
+        "session_id",
+        "direction",
+        "pixels"
+    ],
+    "browser_screenshot": [
+        "session_id"
+    ],
+    "browser_session_close": [
+        "session_id"
+    ],
+    "browser_credential_status": [],
+    "browser_fill_saved_login": [
+        "session_id",
+        "credential_id"
+    ],
+    "browser_run_task": [
+        "goal",
+        "start_url",
+        "max_steps"
+    ],
+    "browser_start_task": [
+        "goal",
+        "start_url",
+        "session_id",
+        "max_steps"
+    ],
+    "browser_task_status": [
+        "run_id"
+    ],
+    "browser_task_cancel": [
+        "run_id"
+    ]
+}
+PREVIEW_REQUIRED = {
+    "browser_open_ui": [],
+    "browser_search": [
+        "query"
+    ],
+    "browser_fetch": [
+        "url"
+    ],
+    "browser_fetch_many": [
+        "urls"
+    ],
+    "browser_session_create": [
+        "url"
+    ],
+    "browser_session_status": [
+        "session_id"
+    ],
+    "browser_navigate": [
+        "session_id",
+        "url"
+    ],
+    "browser_snapshot": [
+        "session_id"
+    ],
+    "browser_click": [
+        "session_id",
+        "target"
+    ],
+    "browser_fill": [
+        "session_id",
+        "target",
+        "value"
+    ],
+    "browser_press": [
+        "session_id",
+        "target",
+        "key"
+    ],
+    "browser_wait": [
+        "session_id"
+    ],
+    "browser_back": [
+        "session_id"
+    ],
+    "browser_form_controls": [
+        "session_id"
+    ],
+    "browser_select": [
+        "session_id",
+        "target",
+        "option"
+    ],
+    "browser_check": [
+        "session_id",
+        "target"
+    ],
+    "browser_scroll": [
+        "session_id"
+    ],
+    "browser_screenshot": [
+        "session_id"
+    ],
+    "browser_session_close": [
+        "session_id"
+    ],
+    "browser_credential_status": [],
+    "browser_fill_saved_login": [
+        "session_id",
+        "credential_id"
+    ],
+    "browser_run_task": [
+        "goal",
+        "start_url"
+    ],
+    "browser_start_task": [
+        "goal"
+    ],
+    "browser_task_status": [
+        "run_id"
+    ],
+    "browser_task_cancel": [
+        "run_id"
+    ]
+}
+
+def test_existing_preview_tool_contract():
+    async def verify():
+        tools = {t.name: t for t in await server.mcp.list_tools()}
+        assert len(tools) == 50
+        assert set(PREVIEW_PARAMETERS) <= set(tools)
+        for name, parameters in PREVIEW_PARAMETERS.items():
+            schema = tools[name].model_dump(by_alias=True)["inputSchema"]
+            assert set(parameters) <= set(schema.get("properties", {}))
+            assert set(schema.get("required", [])) <= set(PREVIEW_REQUIRED[name])
+    asyncio.run(verify())

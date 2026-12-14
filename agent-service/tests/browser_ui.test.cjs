@@ -4,90 +4,183 @@ const vm=require("node:vm");
 const fs=require("node:fs");
 const path=require("node:path");
 const html=fs.readFileSync(path.join(__dirname,"../browser_ui.html"),"utf8");
-const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const url="https://academy.example/catalogue";
-const tick=()=>new Promise(r=>setImmediate(r));
-function harness(initial,override){
- const fields={},calls=[];
- class Option{constructor(text,value){Object.assign(this,{text,value});}}
- for(const [,id] of html.matchAll(/ id="([^"]+)"/g))fields[id]={style:{},value:"",textContent:"",items:[],add(o){this.items.push(o);},replaceChildren(...items){this.items=items;this.value="";},removeAttribute(name){delete this[name];}};
- let receive;
- const reply=(id,result)=>receive({source:parent,data:{jsonrpc:"2.0",id,result}});
- const notify=(method,params)=>receive({source:parent,data:{jsonrpc:"2.0",method,params}});
- const parent={postMessage(msg){
-   if(!msg.id)return;
-   if(msg.method==="ui/initialize"){if(initial)notify("ui/notifications/tool-input",{arguments:{session_id:initial}});reply(msg.id,{hostCapabilities:{serverTools:{}}});return;}
-   assert.equal(msg.method,"tools/call");
-   const {name,arguments:args}=msg.params;calls.push({name,args});
-   const answer=override?.(name,args,msg.id,reply);
-   if(answer===false)return;if(answer){reply(msg.id,answer);return;}
-   let data;
-   switch(name){
-    case "browser_session_status":data={session_id:args.session_id,url,title:"Académie",closed:false};break;
-    case "browser_screenshot":reply(msg.id,{content:[{type:"image",mimeType:"image/png",data:png}]});return;
-    case "browser_session_create":data={session_id:"new",url:args.url};break;
-    case "browser_form_controls":data={controls:[{label:"City",type:"select",options:["Tana","Toamasina"]},{label:"Password",type:"password"},{label:"Disabled",disabled:true},{label:"css:input"},{label:"Code"},{label:"Code postal"}]};break;
-    case "browser_snapshot":data={elements:[{tag:"button",text:"Mon espace"},{tag:"button",text:"Mon espace"},{tag:"a",text:"Catalogue"},{tag:"button",text:"API token"}]};break;
-    case "browser_session_close":data={session_id:args.session_id,closed:true};break;
-    default:data={session_id:args.session_id,url};break;
-   }
-   reply(msg.id,{structuredContent:data});
- }};
- vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,URL,setTimeout,clearTimeout});
- return {fields,calls,notify};
+
+async function harness({active=false, image=true, fullscreen=true, initialStatusFault=null, initialHandshakeFault=null}={}){
+  const fields={},calls=[],requests=[];
+  class Option{constructor(text,value){Object.assign(this,{text,value});}}
+  for(const [,id] of html.matchAll(/ id="([^"]+)"/g)){
+    fields[id]={style:{},value:"",items:[],add(o){this.items.push(o);},
+      replaceChildren(...items){this.items=items;this.value="";},removeAttribute(k){delete this[k];}};
+  }
+  let receive, current=active?"s1":"", url="https://example.org/actual", selected="tab-a", blocked=false, sends=0;
+  const faults=new Map(), overrides=new Map();
+  if(initialStatusFault!==null)faults.set("browser_session_status",[initialStatusFault]);
+  let handshakeFault=initialHandshakeFault;
+  const parent={postMessage(msg){
+    if(!msg.id)return;
+    requests.push(msg);
+    if(msg.method==="ui/initialize"&&handshakeFault!==null){
+      const code=handshakeFault;handshakeFault=null;
+      receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:{code:-32000,data:{status:code}}}});
+      return;
+    }
+    let result={hostCapabilities:{serverTools:{}},hostContext:{availableDisplayModes:fullscreen?["inline","fullscreen"]:["inline"],displayMode:"inline"}};
+    if(msg.method==="ui/request-display-mode")result={mode:msg.params.mode};
+    if(msg.method==="tools/call"){
+      const {name,arguments:a}=msg.params;calls.push(msg.params);
+      const fault=faults.get(name)?.shift();
+      if(fault!==undefined){
+        receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:{code:-32000,data:{status:fault}}}});
+        return;
+      }
+      if(overrides.has(name)){
+        result={structuredContent:overrides.get(name)};
+        receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});return;
+      }
+      let v={};
+      if(name==="browser_session_status")v=current?(a.session_id?{session_id:current,closed:false}:{status:"connected",session_id:current}):{status:"no_active_session"};
+      else if(name==="browser_session_create"){current="s1";url=a.url;v={session_id:current,url};}
+      else if(name==="browser_tabs_list")v={session_id:current,tabs:[{tab_id:"tab-a",active:selected==="tab-a",title:"First",url},{tab_id:"tab-b",active:selected==="tab-b",title:"Second",url:"https://example.org/second"}]};
+      else if(name==="browser_screenshot"){result=image?{content:[{type:"image",mimeType:"image/png",data:"aW1hZ2U="}]}:{content:[]};receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});return;}
+      else if(name==="browser_navigate"){url=a.url;v={session_id:current,url};}
+      else if(name==="browser_tab_switch"){selected=a.tab_id;v={session_id:current};}
+      else if(name==="browser_form_controls")v={controls:[{label:"City",type:"select",options:["Tana","Toamasina"]},{label:"Password",type:"password"},{label:"Disabled",disabled:true},{label:"css:input"},{label:"Code"},{label:"Code postal"}]};
+      else if(name==="browser_click"){sends++;v=blocked?{blocked:true,reason:"Blocked"}:{session_id:current};}
+      else if(name==="browser_session_close"){current="";v={closed:true};}
+      else v={session_id:current};
+      result={structuredContent:v};
+    }
+    receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});
+  }};
+  vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,setTimeout:(fn,ms)=>setTimeout(fn,ms===1500?0:ms),clearTimeout});
+  const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
+  await settle();
+  return {fields,calls,requests,settle,setBlocked:v=>{blocked=v;},countClicks:()=>sends,
+    fail:(name,...codes)=>faults.set(name,codes),expire:()=>{current="";},
+    override:(name,value)=>overrides.set(name,value),
+    notify:(method,params)=>receive({source:parent,data:{jsonrpc:"2.0",method,params}})};
 }
-const names=h=>h.calls.map(c=>c.name);
-test("empty panel never creates default session and hides advanced fields",async()=>{
- const h=harness();await tick();assert.deepEqual(names(h),[]);assert.equal(h.fields.url.value,"");
- assert.doesNotMatch(html,/value="https:\/\/example\.com"/);assert.match(html,/<details id="advanced">/);assert.match(html,/<details id="page-actions">/);
-});
-test("attached session synchronizes URL and PNG once despite duplicate bootstrap",async()=>{
- const h=harness("demo");await tick();
- h.notify("ui/notifications/tool-result",{structuredContent:{session_id:"demo",url}});await tick();
- assert.deepEqual(names(h),["browser_session_status","browser_screenshot"]);assert.equal(h.fields.url.value,url);assert.equal(h.fields.sid.value,"demo");assert.equal(h.fields.shot.src,"data:image/png;base64,"+png);assert.equal(h.fields.status.textContent,"Session active");
-});
-test("text-content bootstrap and navigation refresh same session",async()=>{
- const h=harness();await tick();h.notify("ui/notifications/tool-result",{content:[{type:"text",text:JSON.stringify({session_id:"demo",url})}]});await tick();
- h.fields.url.value="https://another.example/";await h.fields.go.onclick();
- assert.deepEqual(names(h),["browser_session_status","browser_screenshot","browser_navigate","browser_session_status","browser_screenshot"]);assert.equal(h.calls[2].args.url,"https://another.example/");
-});
-test("explicit open only creates once and displays frame",async()=>{
- const h=harness();await tick();h.fields.url.value=url;await h.fields.go.onclick();await tick();
- assert.deepEqual(names(h),["browser_session_create","browser_session_status","browser_screenshot"]);assert.equal(h.fields.sid.value,"new");assert.equal(h.fields.shot.style.display,"block");
-});
-test("form picker filters sensitive fields; selection refreshes without extra write",async()=>{
- const h=harness("demo");await tick();await h.fields.controls.onclick();
- assert.deepEqual(h.fields.fields.items.map(o=>o.text),["Sélectionner un champ","City","Code postal"]);
- h.fields.fields.value="0";h.fields.fields.onchange();assert.equal(h.fields.target.value,"City");assert.equal(h.fields.choices.items[1].value,"Toamasina");
- h.fields.value.value="Tana";await h.fields.select.onclick();
- assert.deepEqual(names(h).slice(-3),["browser_select","browser_session_status","browser_screenshot"]);assert.equal(h.calls.find(x=>x.name==="browser_select").args.option,"Tana");assert.equal(h.fields.value.value,"");
-});
-test("visible action list excludes ambiguous and sensitive labels; uses existing click guard",async()=>{
- const h=harness("demo");await tick();await h.fields.snapshot.onclick();
- assert.deepEqual(h.fields.elements.items.map(x=>x.text),["Sélectionner un bouton ou un lien","Catalogue"]);
- h.fields.elements.value="Catalogue";h.fields.elements.onchange();await h.fields.click.onclick();assert.equal(h.calls.find(x=>x.name==="browser_click").args.target,"Catalogue");assert.deepEqual(names(h).slice(-3),["browser_click","browser_session_status","browser_screenshot"]);
-});
-test("session switch invalidates delayed old screenshot",async()=>{
- let delayed;const h=harness("old",(name,args,id,reply)=>{if(name==="browser_screenshot"&&args.session_id==="old"){delayed=()=>reply(id,{content:[{type:"image",mimeType:"image/png",data:png}]});return false;}});
- await tick();assert.ok(delayed);h.notify("ui/notifications/tool-result",{structuredContent:{session_id:"new"}});assert.equal(h.fields.shot.src,undefined);assert.equal(h.fields.sid.value,"new");delayed();await tick();await tick();
- assert.deepEqual(names(h),["browser_session_status","browser_screenshot","browser_session_status","browser_screenshot"]);assert.equal(h.calls.at(-1).args.session_id,"new");assert.equal(h.fields.shot.style.display,"block");
-});
-test("expired session and missing PNG never automatically recreate or replay",async()=>{
- const expired=harness("old",name=>name==="browser_session_status"?{structuredContent:{error:"Unknown or expired browser session. Create a new session."}}:undefined);await tick();assert.deepEqual(names(expired),["browser_session_status"]);assert.equal(expired.fields.status.textContent,"Session expirée");
- const missing=harness("demo",name=>name==="browser_screenshot"?{content:[{type:"text",text:"no PNG"}]}:undefined);await tick();assert.equal(missing.fields.shot.src,undefined);assert.match(missing.fields["frame-status"].textContent,/image indisponible/);assert.deepEqual(names(missing),["browser_session_status","browser_screenshot"]);
-});
-test("OAuth callback query stays hidden and blocked action is not replayed",async()=>{
- const h=harness("demo",(name,args)=>name==="browser_session_status"?{structuredContent:{session_id:args.session_id,url:"https://auth.example/callback?code=fixture&state=private#access_token=fixture",title:"Auth"}}:name==="browser_click"?{structuredContent:{blocked:true}}:undefined);await tick();assert.equal(h.fields.url.value,"https://auth.example/callback");h.fields.target.value="Catalogue";await h.fields.click.onclick();assert.deepEqual(names(h),["browser_session_status","browser_screenshot","browser_click"]);assert.match(h.fields.message.textContent,/bloquée/);
-});
-test("teardown clears frame/session and ignores later notifications",async()=>{
- const h=harness("demo");await tick();h.notify("ui/notifications/teardown",{});h.notify("ui/notifications/tool-input",{arguments:{session_id:"other"}});await tick();assert.equal(h.fields.shot.src,undefined);assert.equal(h.fields.sid.value,"");assert.equal(h.fields.url.value,"");assert.deepEqual(names(h),["browser_session_status","browser_screenshot"]);
+
+test("initial attach renders real active tab URL and image automatically, never creates another session",async()=>{
+  const h=await harness({active:true}), f=h.fields;
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.sid.value,"s1");assert.equal(f.url.value,"https://example.org/actual");
+  assert.equal(f.shot.src,"data:image/png;base64,aW1hZ2U=");
+  assert.equal(f.placeholder.style.display,"none");
+  assert.ok(!html.includes('value="https://example.com"'));
+  assert.match(html,/<details id="advanced"><summary>Menu avancé/);
+  await f.fullscreen.onclick();
+  assert.equal(h.requests.at(-1).method,"ui/request-display-mode");
+  assert.equal(h.requests.at(-1).params.mode,"fullscreen");
 });
 
-test("ordinary query and fragment remain synchronized; error cannot display a stale frame",async()=>{
- const h=harness("demo",(name,args)=>name==="browser_session_status"?{structuredContent:{session_id:args.session_id,url:"https://academy.example/?q=math#catalogue",title:"Catalogue"}}:name==="browser_click"?{structuredContent:{error:"fixture network error"}}:undefined);
- await tick();assert.equal(h.fields.url.value,"https://academy.example/?q=math#catalogue");
- assert.equal(h.fields.shot.style.display,"block");
- h.fields.target.value="Catalogue";await h.fields.click.onclick();
- assert.equal(h.fields.shot.src,undefined);assert.match(h.fields.placeholder.textContent,/État à vérifier/);
- assert.deepEqual(names(h),["browser_session_status","browser_screenshot","browser_click"]);
+test("no active session does not invent URL or open browser; explicit navigation opens and refreshes",async()=>{
+  const h=await harness(), f=h.fields;
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status"]);
+  assert.equal(f.url.value,"");assert.equal(f.sid.value,"");assert.equal(f.shot.src,undefined);
+  f.url.value="https://example.org/start";await f.go.onclick();
+  assert.deepEqual(h.calls.slice(-3).map(x=>x.name),["browser_session_create","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.url.value,"https://example.org/start");assert.ok(f.shot.src);
+  f.url.value="https://example.org/next";await f.go.onclick();
+  assert.deepEqual(h.calls.slice(-3).map(x=>x.name),["browser_navigate","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.url.value,"https://example.org/next");
+  f.tabs.value="tab-b";await f.tabs.onchange();
+  assert.equal(f.url.value,"https://example.org/second");
+  assert.deepEqual(h.calls.slice(-3).map(x=>x.name),["browser_tab_switch","browser_tabs_list","browser_screenshot"]);
+  await f.close.onclick();assert.equal(f.sid.value,"");assert.equal(f.shot.src,undefined);
+});
+
+test("advanced controls keep secret fields out; blocked action is never retried",async()=>{
+  const h=await harness({active:true}), f=h.fields;
+  await f.controls.onclick();
+  assert.deepEqual(f.fields.items.map(o=>o.text),["Sélectionner un champ","City","Code postal"]);
+  f.fields.value="0";f.fields.onchange();
+  assert.equal(f.target.value,"City");assert.equal(f.choices.items[1].value,"Toamasina");
+  f.value.value="Tana";await f.select.onclick();
+  const select=h.calls.find(x=>x.name==="browser_select");assert.equal(select.arguments.option,"Tana");
+  f.target.value="Demo";h.setBlocked(true);await f.click.onclick();
+  assert.equal(h.countClicks(),1);assert.equal(f.notice.textContent,"Blocked");
+  assert.ok(f.shot.src);
+});
+
+test("missing host image is reported and no stale screenshot is displayed",async()=>{
+  const h=await harness({active:true,image:false,fullscreen:false}),f=h.fields;
+  assert.equal(f.shot.src,undefined);assert.equal(f.fullscreen.hidden,true);
+  assert.match(f.notice.textContent,/transmis l'image/);
+  h.notify("ui/notifications/teardown",{});assert.equal(f.sid.value,"");assert.equal(f.url.value,"");
+});
+
+
+test("cold start retries only a read once; resumes existing ID",async()=>{
+  const h=await harness({active:true,initialStatusFault:503}), f=h.fields;
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.sid.value,"s1");assert.ok(f.shot.src);
+  assert.equal(f.status.textContent,"Hôte connecté");
+});
+
+test("temporary failure preserves known session ID; explicit confirmed expiry clears it",async()=>{
+  const h=await harness({active:true}), f=h.fields;
+  h.fail("browser_session_status",502,504);
+  const n=h.calls.length;await f.resume.onclick();
+  assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_session_status","browser_session_status"]);
+  assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
+  assert.match(f.status.textContent,/vérifier/);
+  h.expire();await f.resume.onclick();
+  assert.equal(f.sid.value,"");assert.equal(f["session-state"].textContent,"Aucune session active");
+});
+
+test("auth denial is never retried or described as connected",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.fail("browser_session_status",401);const n=h.calls.length;
+  await f.resume.onclick();
+  assert.equal(h.calls.length,n+1);assert.equal(f.sid.value,"s1");
+  assert.equal(f.status.textContent,"Autorisation requise");
+});
+
+test("ambiguous navigation is never replayed; reconciliation reads only",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.fail("browser_navigate",504);f.url.value="https://example.org/next";
+  const n=h.calls.length;await f.go.onclick();
+  assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_navigate","browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.match(f.notice.textContent,/Action non confirmée/);
+  assert.equal(f.sid.value,"s1");assert.match(f.status.textContent,/vérifier/);
+  assert.ok(f.shot.src,"verified recovery frame remains visible");
+  assert.match(f["session-state"].textContent,/Session active/);
+});
+
+test("malformed status is not treated as confirmed session expiry",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.override("browser_session_status",{unexpected:true});
+  await f.resume.onclick();
+  assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
+  assert.match(f.notice.textContent,/non confirmé/);
+});
+
+test("failed initial handshake has an explicit reconnect; retry attaches without creating a session",async()=>{
+  const h=await harness({active:true,initialHandshakeFault:503}),f=h.fields;
+  assert.equal(h.calls.length,0);assert.equal(f.reconnect.hidden,false);
+  assert.equal(f.status.textContent,"Connexion indisponible");
+  await Promise.all([f.reconnect.onclick(),f.reconnect.onclick()]);
+  await h.settle();
+  assert.equal(h.requests.filter(x=>x.method==="ui/initialize").length,2);
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.reconnect.hidden,true);assert.equal(f.sid.value,"s1");assert.ok(f.shot.src);
+});
+
+test("unconfirmed close never clears the selected session or replays close",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.override("browser_session_close",{closed:false});
+  const n=h.calls.length;await f.close.onclick();
+  assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_session_close","browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.sid.value,"s1");assert.ok(f.shot.src);
+  assert.match(f.notice.textContent,/Action non confirmée/);
+});
+
+test("invalid tabs metadata does not display a stale frame or report a connected session",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.override("browser_tabs_list",{session_id:"wrong",tabs:[]});
+  await f.screenshot.onclick();
+  assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
+  assert.match(f.notice.textContent,/Onglets non confirmés/);
+  assert.match(f.status.textContent,/vérifier/);
 });

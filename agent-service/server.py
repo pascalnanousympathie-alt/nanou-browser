@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+from functools import wraps
 import hmac
 import ipaddress
 import json
@@ -26,11 +28,31 @@ from credential_vault import list_browser_credentials, load_browser_credential, 
 from credential_approval import CredentialApprovalRegistry
 from run_store import PostgresRunStore, retention_days
 from oauth_resource import configured_oauth
+from advanced_navigation import AdvancedNavigation
+from private_workspace import PrivateWorkspace
+from private_profile_store import PostgresProfileStore
+from profile_vault import _serialize_state, _origin
+from private_worker_bridge import worker_status, worker_execute
+import github_ci_bridge as github_ci
+from memory_profile import low_memory_mode, default_viewport
+
+LOW_MEMORY_MODE = low_memory_mode()
+
+private_workspace = PrivateWorkspace()
 
 
 SERVICE_NAME = "Nanou Browser Agent"
 MCP_APP_URI = "ui://nanou-browser/control.html"
-SESSION_TTL_SECONDS = 30 * 60
+def _session_idle_ttl_seconds(environ=None) -> int:
+    """Bound owner-configurable idle retention; no artificial keep-alive."""
+    env = os.environ if environ is None else environ
+    raw = env.get("NANOU_BROWSER_IDLE_TTL_SECONDS", "1800")
+    if not isinstance(raw, str) or not raw.isascii() or not raw.isdecimal() or len(raw) > 6:
+        return 1800
+    return max(1800, min(28800, int(raw)))
+
+
+SESSION_TTL_SECONDS = _session_idle_ttl_seconds()
 BROWSER_CONNECT_TIMEOUT_SECONDS = 12
 BROWSER_CONTEXT_CREATE_TIMEOUT_SECONDS = 7
 BROWSER_ROUTE_SETUP_TIMEOUT_SECONDS = 3
@@ -41,6 +63,8 @@ BROWSER_SESSION_CLEANUP_TIMEOUT_SECONDS = 3
 
 
 def _max_sessions() -> int:
+    if LOW_MEMORY_MODE:
+        return 1
     try:
         return max(1, min(8, int(os.environ.get("NANOU_MAX_SESSIONS", "8"))))
     except ValueError:
@@ -64,6 +88,27 @@ def _api_key() -> str:
     return os.environ.get("NANOU_AGENT_API_KEY", "").strip()
 
 
+def _private_token_valid(value: str) -> bool:
+    """Existing URL-safe tokens or exactly 32-byte canonical Render base64."""
+    if not isinstance(value, str):
+        return False
+    if re.fullmatch(r"[A-Za-z0-9_-]{43,128}", value) is not None:
+        return True
+    if len(value) != 44 or re.fullmatch(r"[A-Za-z0-9+/]{43}=", value) is None:
+        return False
+    try:
+        raw = base64.b64decode(value, validate=True)
+        return len(raw) == 32 and base64.b64encode(raw).decode("ascii") == value
+    except ValueError:
+        return False
+
+
+def _private_mcp_token_enabled(owner: str, private: str) -> bool:
+    return (bool(owner) and os.environ.get("NANOU_PRIVATE_MCP_TOKEN_ENABLED") == "true"
+            and _private_token_valid(private)
+            and not hmac.compare_digest(private.encode("ascii"), owner.encode("utf-8")))
+
+
 def _model_key() -> str:
     return os.environ.get("NANOU_LLM_API_KEY", "").strip()
 
@@ -77,6 +122,8 @@ def _model_base_url() -> str:
 
 
 def _max_concurrent_runs() -> int:
+    if LOW_MEMORY_MODE:
+        return 1
     try:
         return max(1, min(5, int(os.environ.get("NANOU_MAX_CONCURRENT_RUNS", "3"))))
     except ValueError:
@@ -161,6 +208,10 @@ def _high_impact_target(target: str) -> bool:
     return bool(HIGH_IMPACT.search(target or ""))
 
 
+class SessionUnavailable(ValueError):
+    """An explicitly selected browser context no longer exists or is idle-expired."""
+
+
 @dataclass
 class BrowserSession:
     session_id: str
@@ -169,6 +220,7 @@ class BrowserSession:
     created_at: float = field(default_factory=time.time)
     last_used_at: float = field(default_factory=time.time)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    managed_tabs: dict[str, Page] = field(default_factory=dict)
 
 
 class BrowserPool:
@@ -223,7 +275,7 @@ class BrowserPool:
             return
         await route.continue_()
 
-    async def _expire_sessions(self) -> None:
+    async def _expire_idle_sessions(self) -> None:
         now = time.time()
         expired = [
             key for key, value in self._sessions.items()
@@ -232,6 +284,11 @@ class BrowserPool:
         for key in expired:
             await self.close(key)
 
+    async def _expire_sessions(self) -> None:
+        await self._expire_idle_sessions()
+        if LOW_MEMORY_MODE and len(self._sessions) >= MAX_SESSIONS:
+            raise RuntimeError("Low-memory profile: close the active browser session before creating another.")
+
         # Always remove a live least-recently-used session until there is room
         # for the next creation. This also terminates safely if concurrent or
         # externally restored state has temporarily exceeded MAX_SESSIONS.
@@ -239,8 +296,26 @@ class BrowserPool:
             oldest = min(self._sessions.values(), key=lambda item: item.last_used_at)
             await self.close(oldest.session_id)
 
-    async def create(self, url: str) -> BrowserSession:
+    async def _profile_route(self, route: Any, origin: str) -> None:
+        try:
+            allowed = _page_https_origin(route.request.url) == origin
+        except ValueError:
+            allowed = False
+        if not allowed:
+            await route.abort("blockedbyclient")
+            return
+        await self._guard_route(route)
+
+    async def create(self, url: str, *, profile_state: dict | None = None,
+                     profile_origin: str | None = None) -> BrowserSession:
         normalized = await _assert_public_url(url)
+        if profile_state is not None:
+            profile_origin = _origin(profile_origin)
+            if _page_https_origin(normalized) != profile_origin:
+                raise ValueError("Restored profile requires its exact HTTPS origin.")
+            _serialize_state(profile_state, profile_origin)
+        elif profile_origin is not None:
+            raise ValueError("Missing profile state.")
         async with self._create_lock:
             context: BrowserContext | None = None
             session_id: str | None = None
@@ -249,6 +324,10 @@ class BrowserPool:
                 # A stalled CDP endpoint or slow browser startup must not leave an MCP
                 # tools/call request open indefinitely on a low-resource host.
                 async with asyncio.timeout(BROWSER_SESSION_CREATE_TIMEOUT_SECONDS):
+                    if profile_state is not None:
+                        await self._expire_idle_sessions()
+                        if self._sessions:
+                            raise ValueError("Close the existing session before restoring a profile.")
                     await self._expire_sessions()
                     browser = await asyncio.wait_for(
                         self._ensure_browser(),
@@ -256,16 +335,29 @@ class BrowserPool:
                     )
                     context = await asyncio.wait_for(
                         browser.new_context(
-                            viewport={"width": 1365, "height": 900},
+                            viewport=default_viewport(LOW_MEMORY_MODE),
                             accept_downloads=False,
                             service_workers="block",
+                            **({"storage_state": profile_state} if profile_state is not None else {}),
                         ),
                         timeout=BROWSER_CONTEXT_CREATE_TIMEOUT_SECONDS,
                     )
-                    await asyncio.wait_for(
-                        context.route("**/*", self._guard_route),
-                        timeout=BROWSER_ROUTE_SETUP_TIMEOUT_SECONDS,
-                    )
+                    if profile_state is not None:
+                        async def restricted_route(route):
+                            await self._profile_route(route, profile_origin)
+
+                        async def block_websocket(ws):
+                            await ws.close(code=1008, reason="Profile origin policy")
+
+                        await asyncio.wait_for(context.route("**/*", restricted_route),
+                                               timeout=BROWSER_ROUTE_SETUP_TIMEOUT_SECONDS)
+                        await asyncio.wait_for(context.route_web_socket("**/*", block_websocket),
+                                               timeout=BROWSER_ROUTE_SETUP_TIMEOUT_SECONDS)
+                    else:
+                        await asyncio.wait_for(
+                            context.route("**/*", self._guard_route),
+                            timeout=BROWSER_ROUTE_SETUP_TIMEOUT_SECONDS,
+                        )
                     page = await asyncio.wait_for(
                         context.new_page(),
                         timeout=BROWSER_PAGE_CREATE_TIMEOUT_SECONDS,
@@ -319,9 +411,12 @@ class BrowserPool:
 
     def get(self, session_id: str) -> BrowserSession:
         session = self._sessions.get(session_id)
-        if session is None:
-            raise ValueError("Unknown or expired browser session. Create a new session.")
-        session.last_used_at = time.time()
+        now = time.time()
+        if session is None or now - session.last_used_at > SESSION_TTL_SECONDS:
+            # Do not refresh an already-expired ID. Capacity/reattach cleanup
+            # closes expired contexts under the existing creation lock.
+            raise SessionUnavailable("Unknown or expired browser session. Create a new session.")
+        session.last_used_at = now
         return session
 
     async def navigate(self, session_id: str, url: str) -> dict[str, Any]:
@@ -344,7 +439,43 @@ class BrowserPool:
     async def status(self, session_id: str) -> dict[str, Any]:
         session = self.get(session_id)
         async with session.lock:
+            if self._sessions.get(session_id) is not session or session.page.is_closed():
+                raise SessionUnavailable("Unknown or expired browser session. Create a new session.")
             return await self._status_unlocked(session_id, session)
+
+    async def capture_approved_profile(self, session_id: str, origin: str) -> dict:
+        """Internal owner-only save; never export Playwright state through MCP."""
+        origin = _origin(origin)
+        await _assert_public_url(origin + "/")
+        session = self.get(session_id)
+        async with session.lock:
+            if (self._sessions.get(session_id) is not session or session.page.is_closed()
+                    or any(_page_https_origin(p.url) != origin for p in session.context.pages if not p.is_closed())):
+                raise ValueError("Profile capture requires an active exact-origin context.")
+            state = await asyncio.wait_for(session.context.storage_state(), timeout=8)
+            if (self._sessions.get(session_id) is not session or session.page.is_closed()
+                    or any(_page_https_origin(p.url) != origin for p in session.context.pages if not p.is_closed())):
+                raise ValueError("Profile session changed during capture.")
+            _serialize_state(state, origin)
+            return state
+
+    async def resume_single(self) -> dict[str, Any]:
+        """Owner-only transport: reattach a sole live context without creating one."""
+        async with self._create_lock:
+            await self._expire_idle_sessions()
+            live = [s for s in self._sessions.values() if not s.page.is_closed()]
+            if len(live) != 1 or self._browser is None or not self._browser.is_connected():
+                return {"status": "no_active_session" if not live or self._browser is None
+                        or not self._browser.is_connected() else "multiple_sessions",
+                        "idle_ttl_seconds": SESSION_TTL_SECONDS}
+            session = live[0]
+            async with session.lock:
+                if self._sessions.get(session.session_id) is not session or session.page.is_closed():
+                    return {"status": "no_active_session", "idle_ttl_seconds": SESSION_TTL_SECONDS}
+                session.last_used_at = time.time()
+                # No page URL, cookie, title or credential needed for panel reattachment.
+                return {"status": "connected", "session_id": session.session_id,
+                        "idle_ttl_seconds": SESSION_TTL_SECONDS}
 
     async def _snapshot_page(self, page: Page) -> dict[str, Any]:
         try:
@@ -625,6 +756,10 @@ class BrowserPool:
 pool = BrowserPool()
 
 
+def _advanced_navigation() -> AdvancedNavigation:
+    return AdvancedNavigation(pool, _assert_public_url, credential_approvals.revoke_session)
+
+
 def validate_local_cdp_url(url: str) -> str:
     """Allow only a loopback HTTP CDP endpoint; never attach to a remote debug port."""
     if not isinstance(url, str) or len(url) > 512:
@@ -682,6 +817,20 @@ def validate_fetch_limit(max_chars: int) -> int:
     return max_chars
 
 
+def _bounded_oneoff(function):
+    @wraps(function)
+    async def wrapped(*args, **kwargs):
+        if not LOW_MEMORY_MODE:
+            return await function(*args, **kwargs)
+        async with pool._create_lock:
+            await pool._expire_idle_sessions()
+            if pool._sessions:
+                raise RuntimeError("Low-memory profile: use the active session or close it before a separate search/fetch.")
+            return await function(*args, **kwargs)
+    return wrapped
+
+
+@_bounded_oneoff
 async def search_public_web(
     query: str,
     max_results: int = 5,
@@ -708,7 +857,7 @@ async def search_public_web(
         normalized_url = await _assert_public_url(search_url)
         browser = await pool._ensure_browser()
         context = await browser.new_context(
-            viewport={"width": 1365, "height": 900},
+            viewport=default_viewport(LOW_MEMORY_MODE),
             accept_downloads=False,
             service_workers="block",
         )
@@ -765,12 +914,13 @@ async def search_public_web(
             await context.close()
 
 
+@_bounded_oneoff
 async def fetch_public_page(url: str, max_chars: int = MAX_PAGE_TEXT) -> dict[str, Any]:
     normalized_url = await _assert_public_url(url)
     max_chars = validate_fetch_limit(max_chars)
     browser = await pool._ensure_browser()
     context = await browser.new_context(
-        viewport={"width": 1365, "height": 900},
+        viewport=default_viewport(LOW_MEMORY_MODE),
         accept_downloads=False,
         service_workers="block",
     )
@@ -810,7 +960,7 @@ def validate_fetch_urls(urls: list[str]) -> list[str]:
 async def fetch_public_pages(urls: list[str], max_chars: int = MAX_PAGE_TEXT) -> dict[str, Any]:
     urls = validate_fetch_urls(urls)
     max_chars = validate_fetch_limit(max_chars)
-    limiter = asyncio.Semaphore(3)
+    limiter = asyncio.Semaphore(1 if LOW_MEMORY_MODE else 3)
 
     async def one(url: str) -> dict[str, Any]:
         async with limiter:
@@ -1404,6 +1554,9 @@ async def browser_open_ui(session_id: str = "") -> dict[str, Any]:
             return {"session_id": session_id, "url": session["url"], "status": "connected"}
         except ValueError:
             return {"status": "no_active_session", "hint": "Create or provide an active browser session."}
+    recovered = await pool.resume_single()
+    if recovered.get("status") == "connected":
+        return {**recovered, "ui_resource": MCP_APP_URI}
     return {
         "status": "ready",
         "ui_resource": MCP_APP_URI,
@@ -1454,12 +1607,16 @@ async def browser_session_create(url: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-async def browser_session_status(session_id: str) -> dict[str, Any]:
-    """Read the current URL/title and liveness of a previously created browser session."""
+async def browser_session_status(session_id: str = "") -> dict[str, Any]:
+    """Read a session's liveness; omit ID to resume the sole live owner session."""
     try:
+        if not session_id:
+            return await pool.resume_single()
         return await pool.status(session_id)
-    except Exception as exc:
-        return {"error": str(exc)[:800]}
+    except SessionUnavailable:
+        return {"status": "no_active_session", "idle_ttl_seconds": SESSION_TTL_SECONDS}
+    except Exception:
+        return {"error": "Browser session status unavailable."}
 
 
 @mcp.tool()
@@ -1577,6 +1734,177 @@ async def browser_session_close(session_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+async def browser_tabs_list(session_id: str) -> dict[str, Any]:
+    """List only explicitly managed tabs inside the specified browser session."""
+    try:
+        return await _advanced_navigation().list_tabs(session_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_tab_create(session_id: str, url: str) -> dict[str, Any]:
+    """Open a public HTTP(S) URL in a new managed tab and make it active."""
+    try:
+        return await _advanced_navigation().create_tab(session_id, url)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_tab_switch(session_id: str, tab_id: str) -> dict[str, Any]:
+    """Make a managed tab in this same browser session active."""
+    try:
+        return await _advanced_navigation().switch_tab(session_id, tab_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_tab_close(session_id: str, tab_id: str) -> dict[str, Any]:
+    """Close a managed tab, retaining at least one managed tab in the session."""
+    try:
+        return await _advanced_navigation().close_tab(session_id, tab_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_reload(session_id: str) -> dict[str, Any]:
+    """Navigate freshly to the current public URL without replaying a POST form."""
+    try:
+        return await _advanced_navigation().reload_get(session_id)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_find_text(session_id: str, query: str) -> dict[str, Any]:
+    """Count literal case-insensitive matches in bounded visible body text."""
+    try:
+        return await _advanced_navigation().find_text(session_id, query)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def browser_resize_viewport(session_id: str, width: int, height: int) -> dict[str, Any]:
+    """Resize the active viewport within fixed resource bounds."""
+    try:
+        return await _advanced_navigation().resize(session_id, width, height)
+    except Exception as exc:
+        return {"error": str(exc)[:800]}
+
+
+@mcp.tool()
+async def worker_execution_status() -> dict[str, Any]:
+    """Report private worker readiness without executing code or exposing configuration."""
+    return worker_status()
+
+
+@mcp.tool()
+async def worker_execute_reviewed_python(source: str, timeout_seconds: int = 10) -> dict[str, Any]:
+    """Execute operator-reviewed Python on a separate configured isolated worker. No browser-host execution."""
+    return await asyncio.to_thread(worker_execute, source, timeout_seconds)
+
+
+@mcp.tool()
+async def github_ci_status() -> dict[str, Any]:
+    """Report read-only public Nanou CI configuration; no network call."""
+    return github_ci.status()
+
+
+@mcp.tool()
+async def github_ci_runs(branch: str = "feat/github-dev-execution") -> dict[str, Any]:
+    """Read up to ten public workflow runs on an approved Nanou MCP branch."""
+    return await asyncio.to_thread(github_ci.query, "runs", branch=branch)
+
+
+@mcp.tool()
+async def github_ci_run(run_id: int) -> dict[str, Any]:
+    """Read a public Nanou CI run status and canonical GitHub link."""
+    return await asyncio.to_thread(github_ci.query, "run", run_id=run_id)
+
+
+@mcp.tool()
+async def github_ci_jobs(run_id: int) -> dict[str, Any]:
+    """Read bounded public job and step statuses with links to GitHub logs."""
+    return await asyncio.to_thread(github_ci.query, "jobs", run_id=run_id)
+
+
+@mcp.tool()
+async def github_ci_artifacts(run_id: int) -> dict[str, Any]:
+    """List bounded public CI artifact metadata; no archive download."""
+    return await asyncio.to_thread(github_ci.query, "artifacts", run_id=run_id)
+
+
+@mcp.tool()
+async def file_list() -> dict[str, Any]:
+    """List generated private workspace files and their revisions. Storage may be volatile or encrypted PostgreSQL, depending on operator configuration. No host filesystem access."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_list", {})
+
+
+@mcp.tool()
+async def file_info(path: str) -> dict[str, Any]:
+    """Inspect metadata for a generated logical text file."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_info", {"path": path})
+
+
+@mcp.tool()
+async def file_read(path: str, offset: int = 0) -> dict[str, Any]:
+    """Read up to 8000 characters from a generated logical text file; no host file access."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_read", {"path": path, "offset": offset})
+
+
+@mcp.tool()
+async def file_create(path: str, text: str) -> dict[str, Any]:
+    """Create a new bounded generated text/code file. No overwrite, secret storage or host paths."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_create", {"path": path, "text": text})
+
+
+@mcp.tool()
+async def file_write(path: str, revision: str, text: str) -> dict[str, Any]:
+    """Replace a generated file only when its exact current revision matches."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_write", {"path": path, "revision": revision, "text": text})
+
+
+@mcp.tool()
+async def file_copy(path: str, revision: str, destination: str) -> dict[str, Any]:
+    """Copy a revision-checked generated text file to a new logical path."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_copy", {"path": path, "revision": revision, "destination": destination})
+
+
+@mcp.tool()
+async def file_move(path: str, revision: str, destination: str) -> dict[str, Any]:
+    """Move a revision-checked generated text file to a new logical path without overwriting."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_move", {"path": path, "revision": revision, "destination": destination})
+
+
+@mcp.tool()
+async def file_append(path: str, revision: str, text: str) -> dict[str, Any]:
+    """Append generated text using the current exact revision."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_append", {"path": path, "revision": revision, "text": text})
+
+
+@mcp.tool()
+async def file_replace(path: str, revision: str, old: str, new: str) -> dict[str, Any]:
+    """Replace exactly one literal match in a revision-checked generated file."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_replace", {"path": path, "revision": revision, "old": old, "new": new})
+
+
+@mcp.tool()
+async def file_read_lines(path: str, start_line: int = 1, count: int = 100) -> dict[str, Any]:
+    """Read bounded lines with a continuation line number."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_read_lines", {"path": path, "start_line": start_line, "count": count})
+
+
+@mcp.tool()
+async def file_search(query: str) -> dict[str, Any]:
+    """Search generated text files literally; returns bounded matching lines."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_search", {"query": query})
+
+
+@mcp.tool()
 async def browser_credential_status() -> dict[str, Any]:
     """List saved login credential IDs and HTTPS origins only; never returns usernames or secret values."""
     return {"credentials": list_browser_credentials()}
@@ -1643,14 +1971,89 @@ async def authorize_saved_login(request: Request) -> Response:
         credential_id = str(body.get("credential_id", ""))
         credential = load_browser_credential(credential_id)
         session = pool.get(session_id)
-        if _page_https_origin(session.page.url) != credential.origin:
-            raise ValueError("Browser session is not on this credential's allowlisted origin.")
-        await _assert_public_url(credential.origin + "/")
-        return JSONResponse(credential_approvals.approve(session_id, credential_id))
+        async with session.lock:
+            if _page_https_origin(session.page.url) != credential.origin:
+                raise ValueError("Browser session is not on this credential's allowlisted origin.")
+            await _assert_public_url(credential.origin + "/")
+            if pool.get(session_id) is not session or _page_https_origin(session.page.url) != credential.origin:
+                raise ValueError("Browser session changed before approval.")
+            return JSONResponse(credential_approvals.approve(session_id, credential_id))
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception:
         return JSONResponse({"error": "Credential approval failed. No credential values were returned."}, status_code=500)
+
+
+# Profile control is deliberately REST-owner-only; the BearerGuard rejects
+# private MCP and OAuth tokens on every one of these paths.
+async def _profile_request_body(request: Request, keys: set[str]) -> dict:
+    raw = bytearray()
+    async with asyncio.timeout(5):
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 4096:
+                raise ValueError("Profile request too large.")
+            raw.extend(chunk)
+    body = json.loads(raw)
+    if not isinstance(body, dict) or set(body) != keys:
+        raise ValueError("Invalid profile request.")
+    return body
+
+
+def _profile_response(data, code=200):
+    return JSONResponse(data, status_code=code, headers={"Cache-Control": "no-store"})
+
+
+async def _profile_control(request: Request, operation: str) -> Response:
+    try:
+        store = PostgresProfileStore.from_environment()
+        if store is None:
+            return _profile_response({"error": "Private profiles are disabled."}, 503)
+        if operation == "status":
+            result = await asyncio.to_thread(store.invoke, "status", {})
+        elif operation == "save":
+            body = await _profile_request_body(request, {"session_id", "expected_profile_id", "ttl_seconds"})
+            if not isinstance(body["session_id"], str) or len(body["session_id"]) > 128:
+                raise ValueError("Invalid session ID.")
+            state = await pool.capture_approved_profile(body["session_id"], store.origin)
+            result = await asyncio.to_thread(store.invoke, "save",
+                         {"state": state, "expected_profile_id": body["expected_profile_id"],
+                          "ttl_seconds": body["ttl_seconds"]})
+        elif operation == "restore":
+            body = await _profile_request_body(request, {"profile_id"})
+            state = await asyncio.to_thread(store.invoke, "load", body)
+            session = await pool.create(store.origin + "/", profile_state=state, profile_origin=store.origin)
+            result = {"status": "restored", "session_id": session.session_id}
+        elif operation == "revoke":
+            body = await _profile_request_body(request, {"profile_id"})
+            result = await asyncio.to_thread(store.invoke, "revoke", body)
+        else:
+            raise ValueError("Unknown operation.")
+        return _profile_response(result)
+    except (ValueError, TypeError, KeyError, TimeoutError):
+        return _profile_response({"error": "Profile request rejected or profile unavailable."}, 409)
+    except Exception:
+        # Never send database exceptions, cookie/localStorage values, DSNs or keys to the caller.
+        return _profile_response({"error": "Encrypted profile service unavailable."}, 503)
+
+
+@mcp.custom_route("/api/profile", methods=["GET"])
+async def profile_status_http(request: Request) -> Response:
+    return await _profile_control(request, "status")
+
+
+@mcp.custom_route("/api/profile/save", methods=["POST"])
+async def profile_save_http(request: Request) -> Response:
+    return await _profile_control(request, "save")
+
+
+@mcp.custom_route("/api/profile/restore", methods=["POST"])
+async def profile_restore_http(request: Request) -> Response:
+    return await _profile_control(request, "restore")
+
+
+@mcp.custom_route("/api/profile/revoke", methods=["POST"])
+async def profile_revoke_http(request: Request) -> Response:
+    return await _profile_control(request, "revoke")
 
 
 @mcp.custom_route("/healthz", methods=["GET"])
@@ -1661,8 +2064,11 @@ async def healthz(_: Request) -> Response:
             "status": "ok",
             "mcp_path": "/mcp",
             "api_key_configured": bool(_api_key()),
+            "private_mcp_token_configured": _private_mcp_token_enabled(_api_key(), os.environ.get("NANOU_PRIVATE_MCP_TOKEN", "")),
             "oauth_configured": configured_oauth() is not None,
             "autonomous_model_configured": bool(_model_key()),
+            "browser_memory_profile": "low" if LOW_MEMORY_MODE else "standard",
+            "browser_idle_ttl_seconds": SESSION_TTL_SECONDS,
             "active_runs": sum(1 for run in runs.records.values() if run.status in ("queued", "running")),
             "run_storage": runs.storage_mode,
             "run_history_retention_days": retention_days(),
@@ -1806,17 +2212,28 @@ class BearerGuard:
             )
             await response(scope, receive, send)
             return
-        headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in scope.get("headers", [])}
-        provided = headers.get("authorization", "")
-        wanted = "Bearer " + expected
+        authorization = [value for key, value in scope.get("headers", [])
+                         if key.lower() == b"authorization"]
+        # Reject ambiguous header sets; comparisons use bytes so malformed
+        # non-ASCII credentials fail closed instead of raising TypeError.
+        provided = authorization[0] if len(authorization) == 1 else b""
+        wanted = ("Bearer " + expected).encode("utf-8")
+        private = os.environ.get("NANOU_PRIVATE_MCP_TOKEN", "")
+        # Optional, revocable, opaque credential for a private owner connection.
+        # This is not an OAuth access token and has no REST-admin privileges.
+        private_enabled = _private_mcp_token_enabled(expected, private)
+        if (is_mcp and private_enabled and
+                hmac.compare_digest(provided, ("Bearer " + private).encode("ascii"))):
+            await self.inner(scope, receive, send)
+            return
         # Static owner token retains the existing admin access. A narrowly
         # scoped OAuth token is valid ONLY for MCP, never REST owner approvals.
         if hmac.compare_digest(provided, wanted):
             await self.inner(scope, receive, send)
             return
         if (
-            is_mcp and oauth is not None and provided.startswith("Bearer ")
-            and await oauth.verify(provided[7:])
+            is_mcp and oauth is not None and provided.startswith(b"Bearer ")
+            and provided[7:].isascii() and await oauth.verify(provided[7:].decode("ascii"))
         ):
             await self.inner(scope, receive, send)
             return

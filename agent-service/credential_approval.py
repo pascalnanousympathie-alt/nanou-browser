@@ -30,6 +30,12 @@ class CredentialApprovalRegistry:
         self._approvals[key] = now + self.ttl_seconds
         return {"approved": True, "expires_in_seconds": self.ttl_seconds, "uses": 1}
 
+    def revoke_session(self, session_id: str) -> None:
+        """Invalidate all pending approvals when the active browser page changes."""
+        self._approvals = {
+            key: expiry for key, expiry in self._approvals.items() if key[0] != session_id
+        }
+
     def consume(self, session_id: str, credential_id: str) -> bool:
         key = self._validate(session_id, credential_id)
         expiry = self._approvals.pop(key, None)
