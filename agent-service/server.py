@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 from functools import wraps
 import hmac
@@ -85,6 +86,27 @@ HOST_CACHE: dict[str, tuple[float, bool]] = {}
 
 def _api_key() -> str:
     return os.environ.get("NANOU_AGENT_API_KEY", "").strip()
+
+
+def _private_token_valid(value: str) -> bool:
+    """Existing URL-safe tokens or exactly 32-byte canonical Render base64."""
+    if not isinstance(value, str):
+        return False
+    if re.fullmatch(r"[A-Za-z0-9_-]{43,128}", value) is not None:
+        return True
+    if len(value) != 44 or re.fullmatch(r"[A-Za-z0-9+/]{43}=", value) is None:
+        return False
+    try:
+        raw = base64.b64decode(value, validate=True)
+        return len(raw) == 32 and base64.b64encode(raw).decode("ascii") == value
+    except ValueError:
+        return False
+
+
+def _private_mcp_token_enabled(owner: str, private: str) -> bool:
+    return (bool(owner) and os.environ.get("NANOU_PRIVATE_MCP_TOKEN_ENABLED") == "true"
+            and _private_token_valid(private)
+            and not hmac.compare_digest(private.encode("ascii"), owner.encode("utf-8")))
 
 
 def _model_key() -> str:
@@ -2031,6 +2053,7 @@ async def healthz(_: Request) -> Response:
             "status": "ok",
             "mcp_path": "/mcp",
             "api_key_configured": bool(_api_key()),
+            "private_mcp_token_configured": _private_mcp_token_enabled(_api_key(), os.environ.get("NANOU_PRIVATE_MCP_TOKEN", "")),
             "oauth_configured": configured_oauth() is not None,
             "autonomous_model_configured": bool(_model_key()),
             "browser_memory_profile": "low" if LOW_MEMORY_MODE else "standard",
@@ -2187,11 +2210,7 @@ class BearerGuard:
         private = os.environ.get("NANOU_PRIVATE_MCP_TOKEN", "")
         # Optional, revocable, opaque credential for a private owner connection.
         # This is not an OAuth access token and has no REST-admin privileges.
-        private_enabled = (
-            os.environ.get("NANOU_PRIVATE_MCP_TOKEN_ENABLED") == "true"
-            and re.fullmatch(r"[A-Za-z0-9_-]{43,128}", private) is not None
-            and not hmac.compare_digest(private.encode("ascii"), expected.encode("utf-8"))
-        )
+        private_enabled = _private_mcp_token_enabled(expected, private)
         if (is_mcp and private_enabled and
                 hmac.compare_digest(provided, ("Bearer " + private).encode("ascii"))):
             await self.inner(scope, receive, send)
