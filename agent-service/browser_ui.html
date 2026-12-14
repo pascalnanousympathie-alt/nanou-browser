@@ -1,175 +1,232 @@
 <!doctype html>
-<html lang="mg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Nanou Browser MCP App</title>
 <style>
-:root{color-scheme:dark;--bg:#101114;--panel:#1c1e22;--border:#35383e;--text:#f7f7f8;--dim:#b7bac2;--accent:#ff913d}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Arial,sans-serif}
-main{max-width:930px;margin:auto;padding:16px}.top{display:flex;align-items:center;gap:10px;margin-bottom:14px}
-.logo{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--accent);color:#181818;font-weight:900}
-h1{font-size:18px;margin:0}.sub{font-size:12px;color:var(--dim)}.status{margin-left:auto;color:var(--accent);font-size:12px}
-.field{display:grid;gap:5px;min-width:0}.field>span{font-size:12px;color:var(--dim)}input,select{width:100%;background:#121315;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px;font:inherit}
-button{border:0;background:var(--accent);color:#191919;border-radius:8px;padding:9px 13px;font-weight:700;cursor:pointer;white-space:nowrap}
-button.alt{background:#343840;color:#fff}button:disabled{opacity:.5;cursor:wait}
-.row{display:flex;gap:8px;align-items:end;flex-wrap:wrap}.row>.field{flex:1;min-width:150px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
-.panel{min-width:0;background:var(--panel);border:1px solid var(--border);padding:12px;border-radius:12px}.panel>h2{font-size:14px;margin:0 0 10px}
-.full{grid-column:1/-1}.preview{background:#fff;color:#111;min-height:180px;display:flex;align-items:center;justify-content:center;overflow:auto;border-radius:7px}
-#shot{display:none;max-width:100%;height:auto}.placeholder{color:#777;padding:25px;text-align:center}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow-y:auto;font:12px/1.45 ui-monospace,monospace;color:var(--dim)}
-small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
-@media(max-width:650px){.grid{grid-template-columns:1fr}.full{grid-column:auto}main{padding:10px}.status{font-size:10px}}
+:root{color-scheme:dark;--bg:#101114;--panel:#1b1d21;--border:#35383e;--text:#f7f7f8;--dim:#b7bac2;--accent:#ff913d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,Arial,sans-serif}
+main{width:100%;max-width:1100px;margin:auto;padding:10px;min-width:0}.top{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-width:0}
+.logo{flex:0 0 30px;display:grid;place-items:center;height:30px;border-radius:8px;background:var(--accent);color:#181818;font-weight:900}
+.brand{flex:1;min-width:0}h1{font-size:15px;margin:0}.sub{font-size:12px;color:var(--dim)}#page-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.status{max-width:36%;color:var(--dim);font-size:11px;text-align:right}
+.toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px;align-items:center;margin-bottom:8px}.field{display:grid;gap:4px;margin:8px 0;min-width:0}.field>span{font-size:12px;color:var(--dim)}
+input,select{width:100%;min-width:0;background:#121315;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px;font:inherit}
+button{min-height:38px;border:1px solid transparent;background:var(--accent);color:#191919;border-radius:8px;padding:8px 11px;font:650 13px system-ui;cursor:pointer}button.alt{background:#343840;color:#fff}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.preview{background:#eceef1;color:#333;min-height:220px;display:flex;align-items:center;justify-content:center;overflow:auto;border:1px solid var(--border);border-radius:9px}
+#shot{display:none;width:100%;max-width:100%;height:auto}.placeholder{color:#41454b;padding:20px;text-align:center;max-width:32ch;overflow-wrap:anywhere}.viewbar{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:7px 0 10px}#frame-status{flex:1;min-width:85px;font-size:11px;color:var(--dim)}
+details{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:9px;margin-top:7px}summary{cursor:pointer;padding:10px 12px;font-weight:650;font-size:13px}.body{padding:0 12px 12px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.box{margin-top:8px}small{color:var(--dim)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:12px/1.4 ui-monospace,monospace;color:var(--dim)}#message{font-size:12px;color:var(--dim);overflow-wrap:anywhere;margin:6px 0}
+@media(max-width:420px){main{padding:7px}.toolbar{gap:4px}button{padding:8px}.preview{min-height:210px}.body{padding:0 9px 9px}}
 </style></head><body><main>
-<div class="top"><div class="logo">N</div><div><h1>Nanou Browser Agent</h1><div class="sub">MCP App · ChatGPT / compatible hosts</div></div><div id="status" class="status" role="status">Connecting...</div></div>
-<section class="panel">
-<div class="row">
-<label class="field"><span>URL public (HTTPS)</span><input id="url" type="url" value="https://example.com" autocomplete="off" spellcheck="false"></label>
-<button id="open">Open session</button><button id="go" class="alt">Navigate</button>
-</div><div class="row box"><label class="field"><span>Session ID</span><input id="sid" placeholder="Current browser session ID" autocomplete="off" spellcheck="false"></label><button id="back" class="alt">Back</button><button id="snapshot" class="alt">Inspect</button><button id="screenshot" class="alt">Screenshot</button><button id="close" class="alt">Close</button></div>
-</section>
-<div class="grid">
-<section class="panel full"><h2>Écran navigateur</h2><div class="preview"><div id="placeholder" class="placeholder">Open a public URL, then press Screenshot. No hidden login data is shown here.</div><img id="shot" alt="Screenshot of the connected Nanou Chromium session"></div></section>
-<section class="panel"><h2>Actions navigateur</h2>
-<label class="field"><span>Champ à remplir</span><select id="fields"><option value="">Utiliser Form fields pour détecter les champs</option></select></label>
-<div class="row box"><label class="field"><span>Visible label / css:selector</span><input id="target" placeholder="e.g. Customer name or css:input[name=...]" autocomplete="off"></label></div>
-<div class="row box"><label class="field"><span>Texte / option (no passwords, OTPs or API keys)</span><datalist id="choices"></datalist><input list="choices" id="value" placeholder="Value to type" autocomplete="off"></label></div>
-<div class="actions"><button id="fill">Fill</button><button id="click" class="alt">Click</button><button id="select" class="alt">Select</button><button id="check" class="alt">Check</button><button id="uncheck" class="alt">Uncheck</button></div>
-<div class="actions"><button id="scroll-up" class="alt">Scroll up</button><button id="scroll-down" class="alt">Scroll down</button><button id="controls" class="alt">Form fields</button></div>
-<small>Login consent, MFA and consequential submissions must be completed by the owner. The server blocks payment/deletion/irreversible submits.</small>
-</section>
-<section class="panel"><h2>Result / Form controls</h2><pre id="result" aria-live="polite">No action yet.</pre></section>
-</div><p class="sub">The host mediates all server tool calls. No API token, cookie, password or OTP is stored in this view. Sessions expire when the browser service restarts.</p>
+<div class="top"><div class="logo" aria-hidden="true">N</div><div class="brand"><h1>Nanou Browser</h1><div id="page-title" class="sub">Navigateur privé</div></div><div id="status" class="status" role="status">Connexion au panneau…</div></div>
+<div class="toolbar"><button id="back" class="alt" aria-label="Page précédente" title="Page précédente">←</button><input id="url" type="url" placeholder="Adresse publique HTTPS" aria-label="Adresse du site" autocomplete="off" spellcheck="false"><button id="go">Ouvrir</button></div>
+<section aria-label="Aperçu du navigateur"><div class="preview"><div id="placeholder" class="placeholder">Ouvrez une adresse ou rattachez une session existante.</div><img id="shot" alt="Aperçu de la page distante"></div>
+<div class="viewbar"><span id="frame-status" aria-live="polite">Aucun aperçu</span><button id="screenshot" class="alt" title="Actualiser l’image">↻ Aperçu</button><button id="scroll-up" class="alt" aria-label="Défiler vers le haut">↑</button><button id="scroll-down" class="alt" aria-label="Défiler vers le bas">↓</button></div></section>
+<div id="message" role="status" aria-live="polite"></div>
+<details id="page-actions"><summary>Actions sur la page</summary><div class="body">
+<div class="actions"><button id="snapshot" class="alt">Repérer les boutons</button><button id="controls" class="alt">Champs du formulaire</button></div>
+<label class="field"><span>Élément visible</span><select id="elements"><option value="">Sélectionner un bouton ou un lien</option></select></label>
+<label class="field"><span>Champ du formulaire</span><select id="fields"><option value="">Sélectionner un champ</option></select></label>
+<label class="field"><span>Cible visible</span><input id="target" placeholder="Libellé du bouton ou du champ" autocomplete="off"></label>
+<label class="field"><span>Texte ou option (sans données secrètes)</span><datalist id="choices"></datalist><input list="choices" id="value" placeholder="Texte à saisir" autocomplete="off"></label>
+<div class="actions"><button id="click">Cliquer</button><button id="fill" class="alt">Remplir</button><button id="select" class="alt">Choisir</button><button id="check" class="alt">Cocher</button><button id="uncheck" class="alt">Décocher</button></div>
+<small>Les actions passent par les contrôles MCP existants. Ne saisissez pas de mots de passe, codes MFA ni secrets dans ce panneau. Les validations sensibles restent au titulaire.</small>
+</div></details>
+<details id="advanced"><summary>Session et diagnostic</summary><div class="body">
+<label class="field"><span>Identifiant de session</span><input id="sid" placeholder="Session existante" autocomplete="off" spellcheck="false"></label>
+<div class="actions"><button id="attach" class="alt">Rattacher</button><button id="reconnect" class="alt">Reconnecter le panneau</button><button id="close" class="alt">Fermer la session</button></div>
+<pre id="result" aria-live="polite"></pre>
+<small>L’aperçu est une capture actualisée après les actions, pas un flux vidéo. Une session expirée doit être rouverte explicitement.</small>
+</div></details>
 </main>
 <script>
 "use strict";
 (() => {
-  const $ = id => document.getElementById(id);
-  let seq = 1, ready = false, busy = false;
-  const pending = new Map(), appId = "nanou-browser-app";
-  const status = message => { $("status").textContent = message; };
-  const result = value => { $("result").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2); };
-  const sid = () => $("sid").value.trim();
-  function clearView() {
-    $("fields").onchange = null;
-    $("fields").replaceChildren(new Option("Sélectionner un champ", ""));
+  const $=id=>document.getElementById(id);
+  let seq=1,ready=false,connecting=false,busy=false,disposed=false,active="",epoch=0,queued=false;
+  const pending=new Map();
+  const status=v=>{$("status").textContent=v;};
+  const message=v=>{$("message").textContent=v;};
+  const result=v=>{$("result").textContent=typeof v==="string"?v:JSON.stringify(v,null,2);};
+  const validSid=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
+  const sensitive=/pass(word|code)|otp|mot de passe|secret|token|api.?key|cvv|cvc|one.time.code/i;
+  function controls(){
+    document.querySelectorAll("button").forEach(b=>{b.disabled=busy||!ready;});
+    for(const id of ["back","screenshot","scroll-up","scroll-down","snapshot","controls","click","fill","select","check","uncheck","close"])$(id).disabled=busy||!ready||!active;
+    $("reconnect").disabled=busy||ready||connecting||disposed;
+    $("go").textContent=active?"Aller":"Ouvrir";
+    $("url").disabled=$("sid").disabled=busy||!ready;
+  }
+  function clearFields(){
+    $("fields").onchange=null;
+    $("fields").replaceChildren(new Option("Sélectionner un champ",""));
+    $("elements").replaceChildren(new Option("Sélectionner un bouton ou un lien",""));
     $("choices").replaceChildren();
-    $("value").value = $("target").value = "";
-    $("shot").removeAttribute("src");
-    $("shot").style.display = "none";
-    $("placeholder").style.display = "block";
-    result("");
+    $("target").value=$("value").value="";
   }
-  $("sid").oninput = clearView;
-  $("target").oninput = () => {
-    $("choices").replaceChildren();
-    $("fields").value = "";
-  };
-  function showFields(data) {
-    const controls = data.controls || [];
-    const labels = controls.map(c => (c.label || c.name || "").trim());
-    controls.forEach((c, i) => {
-      const label = labels[i];
-      if (c.disabled || !label || /^(css:|text:)/i.test(label) ||
-          /^(password|file|hidden|submit|reset|button|image)$/i.test(c.type) ||
-          /pass(word|code)|otp|mot de passe|secret|token|api.?key|cvv|cvc/i.test(label+" "+c.name) ||
-          labels.some((other,j) => i !== j && other.toLowerCase().includes(label.toLowerCase()))) return;
-      $("fields").add(new Option(label + (c.required ? " *" : ""), String(i)));
-    });
-    $("fields").onchange = () => {
-      const index = $("fields").value;
-      const field = index === "" ? null : controls[Number(index)];
-      $("target").value = field ? labels[Number(index)] : "";
-      $("value").value = "";
-      $("choices").replaceChildren(...(field?.options || []).map(v => new Option(v, v)));
-    };
+  function clearFrame(text="Actualisation de l’aperçu…"){
+    $("shot").removeAttribute("src");$("shot").style.display="none";
+    $("placeholder").textContent=text;$("placeholder").style.display="block";
+    $("frame-status").textContent="Aucun aperçu";
   }
-  function send(method, params, timeout = 60000) {
-    const id = seq++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error("MCP host did not respond.")); }, timeout);
-      pending.set(id, {resolve, reject, timer});
-      window.parent.postMessage({jsonrpc:"2.0", id, method, params}, "*");
+  function detach(){
+    epoch++;active="";queued=false;$("sid").value="";
+    clearFields();clearFrame("Ouvrez une adresse ou rattachez une session existante.");
+    $("page-title").textContent="Navigateur privé";result("");
+  }
+  function displayAddress(raw){
+    try{
+      const u=new URL(raw);
+      if(!["http:","https:"].includes(u.protocol)||u.username||u.password)return "";
+      if([...u.searchParams.keys()].some(k=>/^(code|state|session|session_id|key|sig|signature|credential|authorization)$/i.test(k)||sensitive.test(k)))u.search="";
+      u.hash="";return u.href;
+    }catch{return "";}
+  }
+  function adopt(id){
+    if(!validSid(id)||disposed||active===id)return false;
+    epoch++;active=id;$("sid").value=id;$("url").value="";
+    $("page-title").textContent="Session distante";
+    clearFields();clearFrame();result("");message("");
+    queued=true;controls();drain();return true;
+  }
+  const current=(id,v)=>!disposed&&ready&&active===id&&epoch===v;
+  function send(method,params,timeout=60000){
+    const id=seq++;
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{pending.delete(id);reject(Error("Le panneau ne répond pas."));},timeout);
+      pending.set(id,{resolve,reject,timer});
+      window.parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
     });
   }
-  window.addEventListener("message", event => {
-    if (event.source !== window.parent || !event.data || event.data.jsonrpc !== "2.0") return;
-    const msg = event.data;
-    if (Object.prototype.hasOwnProperty.call(msg, "id") && pending.has(msg.id)) {
-      const p = pending.get(msg.id); pending.delete(msg.id); clearTimeout(p.timer);
-      if (msg.error) p.reject(new Error(msg.error.message || "MCP error")); else p.resolve(msg.result);
-    } else if (msg.method === "ui/notifications/tool-input") {
-      const initial = msg.params?.arguments?.session_id;
-      if (typeof initial === "string" && initial && initial !== sid()) { clearView(); $("sid").value = initial; }
-    } else if (msg.method === "ui/notifications/tool-result") {
-      const initial = msg.params?.structuredContent?.session_id;
-      if (typeof initial === "string" && initial && initial !== sid()) { clearView(); $("sid").value = initial; }
-    } else if (msg.method === "ui/notifications/teardown") {
-      for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error("View closed")); }
-      pending.clear(); clearView(); $("sid").value = ""; ready = false; status("Disconnected");
-    }
-  });
-  async function connect() {
-    try {
-      const resp = await send("ui/initialize", {protocolVersion:"2026-01-26", appInfo:{name:appId, version:"0.1.0"}, appCapabilities:{}}, 15000);
-      if (resp && resp.hostCapabilities && !resp.hostCapabilities.serverTools) {
-        status("Tools unavailable in host"); return;
-      }
-      window.parent.postMessage({jsonrpc:"2.0", method:"ui/notifications/initialized"}, "*");
-      ready = true; status("Connected");
-    } catch (err) { status("Host unavailable"); result(String(err)); }
-  }
-  async function callTool(name, args) {
-    if (!ready) throw new Error("MCP App host is not connected.");
-    if (["browser_navigate", "browser_click"].includes(name)) clearView();
-    const out = await send("tools/call", {name, arguments:args});
-    if (out?.isError) throw new Error(out.content?.find(x=>x.type==="text")?.text || "Tool returned error");
-    const data = out?.structuredContent || out?.content?.find(x => x.type === "text")?.text || out;
-    if (data?.error) throw new Error(data.error);
-    if (typeof data === "string") { try { return JSON.parse(data); } catch { return data; } }
+  function unpack(out){
+    let data=out?.structuredContent??out?.content?.find(x=>x.type==="text")?.text??out;
+    if(typeof data==="string"){try{data=JSON.parse(data);}catch{}}
     return data;
   }
-  async function action(fn) {
-    if (busy) return;
-    busy = true; document.querySelectorAll("button").forEach(b => b.disabled = true); status("Working...");
-    try { await fn(); status("Ready"); } catch(e) { status("Error"); result(e.message || String(e)); }
-    finally { busy = false; document.querySelectorAll("button").forEach(b => b.disabled = false); }
+  function toolError(data){
+    const e=Error("Action non confirmée. Vérifiez la session avant de réessayer.");
+    if(/unknown or expired browser session|session (?:expired|not found)|no active session/i.test(String(data?.error||""))){
+      e.expired=true;e.message="Session expirée. Ouvrez une nouvelle session explicitement.";
+    }else if(data?.blocked)e.message="Action bloquée par les contrôles du serveur.";
+    return e;
   }
-  function needSid(){ if(!sid()) throw new Error("Open a session first."); return sid(); }
-  function needTarget(){ const t=$("target").value.trim(); if(!t) throw new Error("Enter a visible target or css selector."); return t; }
-  $("open").onclick = () => action(async () => { const r=await callTool("browser_session_create",{url:$("url").value.trim()}); if(!r.session_id) throw Error(r.error || "No session_id"); clearView(); $("sid").value=r.session_id; result(r); });
-  $("go").onclick = () => action(async () => result(await callTool("browser_navigate",{session_id:needSid(),url:$("url").value.trim()})));
-  $("snapshot").onclick = () => action(async () => result(await callTool("browser_snapshot",{session_id:needSid()})));
-  $("back").onclick = () => action(async () => {
-    const session_id = needSid();
-    clearView();
-    result(await callTool("browser_back", {session_id}));
+  async function callTool(name,args){
+    if(!ready||disposed)throw Error("Panneau non connecté.");
+    const out=await send("tools/call",{name,arguments:args});
+    const data=unpack(out);
+    if(out?.isError||data?.error||data?.blocked)throw toolError(data);
+    return data;
+  }
+  window.addEventListener("message",event=>{
+    if(event.source!==window.parent||event.data?.jsonrpc!=="2.0"||disposed)return;
+    const msg=event.data;
+    if(Object.prototype.hasOwnProperty.call(msg,"id")&&pending.has(msg.id)){
+      const p=pending.get(msg.id);pending.delete(msg.id);clearTimeout(p.timer);
+      if(msg.error)p.reject(Error("Requête refusée par le panneau."));else p.resolve(msg.result);
+    }else if(msg.method==="ui/notifications/tool-input"){
+      adopt(msg.params?.arguments?.session_id);
+    }else if(msg.method==="ui/notifications/tool-result"){
+      adopt(unpack(msg.params)?.session_id);
+    }else if(msg.method==="ui/notifications/teardown"){
+      disposed=true;ready=false;
+      for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error("Vue fermée."));}
+      pending.clear();detach();$("url").value="";status("Panneau fermé");controls();
+    }
   });
-  $("controls").onclick = () => action(async () => {
-    const session_id = needSid();
-    clearView();
-    const data = await callTool("browser_form_controls", {session_id});
-    if (sid() !== session_id) return;
-    showFields(data);
-    result(data);
+  async function connect(){
+    if(connecting||ready||disposed)return;
+    connecting=true;controls();status("Connexion au panneau…");
+    try{
+      const r=await send("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:"nanou-browser-app",version:"0.1.1"},appCapabilities:{}},15000);
+      if(disposed)return;
+      if(r?.hostCapabilities&&!r.hostCapabilities.serverTools){status("Outils indisponibles");return;}
+      window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"},"*");
+      ready=true;status(active?"Session à vérifier":"Panneau connecté");
+    }catch{if(!disposed){status("Panneau indisponible");message("Utilisez Reconnecter le panneau si nécessaire.");}}
+    finally{connecting=false;controls();drain();}
+  }
+  async function refresh(id,v){
+    if(!current(id,v))return;
+    clearFrame();
+    const info=await callTool("browser_session_status",{session_id:id});
+    if(!current(id,v))return;
+    if(info?.closed===true)throw toolError({error:"Unknown or expired browser session"});
+    if(info?.session_id!==id||!displayAddress(info.url))throw Error("Session non vérifiée.");
+    $("url").value=displayAddress(info.url);
+    $("page-title").textContent=typeof info.title==="string"?info.title.slice(0,180):"Page distante";
+    try{
+      const out=await send("tools/call",{name:"browser_screenshot",arguments:{session_id:id}});
+      if(!current(id,v))return;
+      if(out?.isError||unpack(out)?.error)throw toolError(unpack(out));
+      const img=out?.content?.find(x=>x.type==="image"&&x.mimeType==="image/png");
+      if(typeof img?.data!=="string"||img.data.length>12*1024*1024||!/^iVBORw0KGgo[A-Za-z0-9+/=]*$/.test(img.data))throw Error("L’hôte n’a pas transmis un PNG valide.");
+      $("shot").src="data:image/png;base64,"+img.data;$("shot").style.display="block";$("placeholder").style.display="none";
+      $("frame-status").textContent="Aperçu actualisé";
+    }catch(e){
+      if(!current(id,v))return;
+      if(e.expired)throw e;
+      clearFrame("Aperçu indisponible. Utilisez ↻ Aperçu pour réessayer.");
+      message(e.message);$("frame-status").textContent="Session vérifiée, image indisponible";
+    }
+  }
+  async function action(fn){
+    if(busy||!ready||disposed)return;
+    const id=active,v=epoch;
+    busy=true;controls();status("En cours…");message("");
+    try{await fn(id,v);if(!disposed&&epoch===v)status(active?"Session active":"Panneau connecté");}
+    catch(e){if(!disposed&&epoch===v){if(e.expired){detach();status("Session expirée");}else status("À vérifier");message(e.message||"Action non confirmée.");}}
+    finally{busy=false;controls();drain();}
+  }
+  function drain(){
+    if(!queued||!ready||busy||disposed||!active)return;
+    queued=false;void action((id,v)=>refresh(id,v));
+  }
+  function needSid(id){if(!id)throw Error("Ouvrez ou rattachez une session.");return id;}
+  function needTarget(){const t=$("target").value.trim();if(!t||sensitive.test(t))throw Error("Choisissez une cible visible non sensible.");return t;}
+  function address(){const u=new URL($("url").value.trim());if(!["http:","https:"].includes(u.protocol)||u.username||u.password)throw Error("Adresse publique HTTP(S) requise.");return u.href;}
+  $("go").onclick=()=>action(async(id,v)=>{
+    const url=address();clearFields();clearFrame();
+    if(!id){
+      const info=await callTool("browser_session_create",{url});
+      if(disposed||epoch!==v)return;
+      if(!adopt(info?.session_id))throw Error("Création de session non confirmée.");
+    }else{
+      await callTool("browser_navigate",{session_id:id,url});
+      if(current(id,v))await refresh(id,v);
+    }
   });
-  $("fill").onclick = () => action(async () => result(await callTool("browser_fill",{session_id:needSid(),target:needTarget(),value:$("value").value})));
-  $("click").onclick = () => action(async () => result(await callTool("browser_click",{session_id:needSid(),target:needTarget()})));
-  $("select").onclick = () => action(async () => result(await callTool("browser_select",{session_id:needSid(),target:needTarget(),option:$("value").value})));
-  $("check").onclick = () => action(async () => result(await callTool("browser_check",{session_id:needSid(),target:needTarget(),checked:true})));
-  $("uncheck").onclick = () => action(async () => result(await callTool("browser_check",{session_id:needSid(),target:needTarget(),checked:false})));
-  for (const dir of ["up","down"]) $( "scroll-"+dir ).onclick = () => action(async () => result(await callTool("browser_scroll",{session_id:needSid(),direction:dir,pixels:600})));
-  $("close").onclick = () => action(async () => { const r=await callTool("browser_session_close",{session_id:needSid()}); clearView(); $("sid").value=""; result(r); });
-  $("screenshot").onclick = () => action(async () => {
-    // Image tool results travel as MCP content. Never render arbitrary HTML from a website.
-    const session_id = needSid();
-    const r = await send("tools/call",{name:"browser_screenshot",arguments:{session_id}});
-    if (sid() !== session_id) return;
-    if (r?.isError) throw new Error("Screenshot tool failed");
-    const img=r?.content?.find(x => x.type === "image" && x.mimeType === "image/png");
-    if (!img || !img.data) throw new Error("The host did not forward the PNG screenshot.");
-    $("shot").src = "data:image/png;base64,"+img.data;
-    $("shot").style.display="block"; $("placeholder").style.display="none";
-    result({screenshot:"received", mimeType:"image/png"});
+  $("url").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("go").onclick();}};
+  $("attach").onclick=()=>{if(!ready||busy||disposed)return;const id=$("sid").value.trim();if(!validSid(id)){message("Identifiant invalide.");return;}if(!adopt(id)){queued=true;drain();}};
+  $("reconnect").onclick=connect;
+  $("screenshot").onclick=()=>action((id,v)=>refresh(needSid(id),v));
+  function pageAction(name,args){
+    return action(async(id,v)=>{needSid(id);await callTool(name,{session_id:id,...args()});if(!current(id,v))return;clearFields();await refresh(id,v);});
+  }
+  $("back").onclick=()=>pageAction("browser_back",()=>({}));
+  for(const dir of ["up","down"])$("scroll-"+dir).onclick=()=>pageAction("browser_scroll",()=>({direction:dir,pixels:600}));
+  $("close").onclick=()=>action(async(id,v)=>{const r=await callTool("browser_session_close",{session_id:needSid(id)});if(current(id,v)&&r?.closed===true){detach();status("Panneau connecté");}else if(current(id,v))throw Error("Fermeture non confirmée.");});
+  $("target").oninput=()=>{$("fields").value=$("elements").value="";$("choices").replaceChildren();};
+  $("elements").onchange=()=>{$("target").value=$("elements").value;$("fields").value=$("value").value="";$("choices").replaceChildren();};
+  $("snapshot").onclick=()=>action(async(id,v)=>{
+    const data=await callTool("browser_snapshot",{session_id:needSid(id)});
+    if(!current(id,v))return;
+    const labels=(Array.isArray(data.elements)?data.elements:[]).filter(x=>!x.disabled&&(["a","button"].includes(x.tag)||["button","link"].includes(x.role))&&typeof x.text==="string"&&x.text.trim()&&!/^(css:|text:)/i.test(x.text)&&!sensitive.test(x.text)).map(x=>x.text.trim());
+    $("elements").replaceChildren(new Option("Sélectionner un bouton ou un lien",""));
+    labels.forEach((label,i)=>{if(!labels.some((other,j)=>i!==j&&other.toLowerCase().includes(label.toLowerCase())))$("elements").add(new Option(label,label));});
+    message("Choisissez un bouton ou un lien dans la liste.");
   });
-  connect();
+  $("controls").onclick=()=>action(async(id,v)=>{
+    const data=await callTool("browser_form_controls",{session_id:needSid(id)});
+    if(!current(id,v))return;
+    const fields=Array.isArray(data.controls)?data.controls:[],labels=fields.map(c=>(c.label||c.name||"").trim());
+    $("fields").replaceChildren(new Option("Sélectionner un champ",""));$("choices").replaceChildren();$("target").value=$("value").value="";
+    fields.forEach((c,i)=>{const label=labels[i];if(c.disabled||!label||/^(css:|text:)/i.test(label)||/^(password|file|hidden|submit|reset|button|image)$/i.test(c.type)||sensitive.test(label+" "+c.name)||labels.some((other,j)=>i!==j&&other.toLowerCase().includes(label.toLowerCase())))return;$("fields").add(new Option(label+(c.required?" *":""),String(i)));});
+    $("fields").onchange=()=>{const index=$("fields").value,field=index===""?null:fields[Number(index)];$("elements").value="";$("target").value=field?labels[Number(index)]:"";$("value").value="";$("choices").replaceChildren(...(field?.options||[]).map(x=>new Option(x,x)));};
+    message("Choisissez un champ non sensible.");
+  });
+  $("click").onclick=()=>pageAction("browser_click",()=>({target:needTarget()}));
+  $("fill").onclick=()=>pageAction("browser_fill",()=>({target:needTarget(),value:$("value").value}));
+  $("select").onclick=()=>pageAction("browser_select",()=>({target:needTarget(),option:$("value").value}));
+  $("check").onclick=()=>pageAction("browser_check",()=>({target:needTarget(),checked:true}));
+  $("uncheck").onclick=()=>pageAction("browser_check",()=>({target:needTarget(),checked:false}));
+  controls();connect();
 })();
 </script></body></html>
