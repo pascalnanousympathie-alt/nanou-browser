@@ -208,6 +208,10 @@ def _high_impact_target(target: str) -> bool:
     return bool(HIGH_IMPACT.search(target or ""))
 
 
+class SessionUnavailable(ValueError):
+    """An explicitly selected browser context no longer exists or is idle-expired."""
+
+
 @dataclass
 class BrowserSession:
     session_id: str
@@ -407,9 +411,12 @@ class BrowserPool:
 
     def get(self, session_id: str) -> BrowserSession:
         session = self._sessions.get(session_id)
-        if session is None:
-            raise ValueError("Unknown or expired browser session. Create a new session.")
-        session.last_used_at = time.time()
+        now = time.time()
+        if session is None or now - session.last_used_at > SESSION_TTL_SECONDS:
+            # Do not refresh an already-expired ID. Capacity/reattach cleanup
+            # closes expired contexts under the existing creation lock.
+            raise SessionUnavailable("Unknown or expired browser session. Create a new session.")
+        session.last_used_at = now
         return session
 
     async def navigate(self, session_id: str, url: str) -> dict[str, Any]:
@@ -432,6 +439,8 @@ class BrowserPool:
     async def status(self, session_id: str) -> dict[str, Any]:
         session = self.get(session_id)
         async with session.lock:
+            if self._sessions.get(session_id) is not session or session.page.is_closed():
+                raise SessionUnavailable("Unknown or expired browser session. Create a new session.")
             return await self._status_unlocked(session_id, session)
 
     async def capture_approved_profile(self, session_id: str, origin: str) -> dict:
@@ -1604,8 +1613,10 @@ async def browser_session_status(session_id: str = "") -> dict[str, Any]:
         if not session_id:
             return await pool.resume_single()
         return await pool.status(session_id)
-    except Exception as exc:
-        return {"error": str(exc)[:800]}
+    except SessionUnavailable:
+        return {"status": "no_active_session", "idle_ttl_seconds": SESSION_TTL_SECONDS}
+    except Exception:
+        return {"error": "Browser session status unavailable."}
 
 
 @mcp.tool()
