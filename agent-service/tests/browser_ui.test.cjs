@@ -13,7 +13,7 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
       replaceChildren(...items){this.items=items;this.value="";},removeAttribute(k){delete this[k];}};
   }
   let receive, current=active?"s1":"", url="https://example.org/actual", selected="tab-a", blocked=false, sends=0;
-  const faults=new Map();
+  const faults=new Map(), overrides=new Map();
   if(initialStatusFault!==null)faults.set("browser_session_status",[initialStatusFault]);
   const parent={postMessage(msg){
     if(!msg.id)return;
@@ -26,6 +26,10 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
       if(fault!==undefined){
         receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:{code:-32000,data:{status:fault}}}});
         return;
+      }
+      if(overrides.has(name)){
+        result={structuredContent:overrides.get(name)};
+        receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});return;
       }
       let v={};
       if(name==="browser_session_status")v=current?(a.session_id?{session_id:current,closed:false}:{status:"connected",session_id:current}):{status:"no_active_session"};
@@ -47,6 +51,7 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
   await settle();
   return {fields,calls,requests,settle,setBlocked:v=>{blocked=v;},countClicks:()=>sends,
     fail:(name,...codes)=>faults.set(name,codes),expire:()=>{current="";},
+    override:(name,value)=>overrides.set(name,value),
     notify:(method,params)=>receive({source:parent,data:{jsonrpc:"2.0",method,params}})};
 }
 
@@ -133,4 +138,14 @@ test("ambiguous navigation is never replayed; reconciliation reads only",async()
   assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_navigate","browser_session_status","browser_tabs_list","browser_screenshot"]);
   assert.match(f.notice.textContent,/Action non confirmée/);
   assert.equal(f.sid.value,"s1");assert.match(f.status.textContent,/vérifier/);
+  assert.ok(f.shot.src,"verified recovery frame remains visible");
+  assert.match(f["session-state"].textContent,/Session active/);
+});
+
+test("malformed status is not treated as confirmed session expiry",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.override("browser_session_status",{unexpected:true});
+  await f.resume.onclick();
+  assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
+  assert.match(f.notice.textContent,/non confirmé/);
 });

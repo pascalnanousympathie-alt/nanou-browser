@@ -153,7 +153,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     let success=false;
     try{await fn();success=true;}
     catch(e){if(!ended){
-      if(e.kind){clearImage();$("session-state").textContent="Session non vérifiée";}
+      if(e.kind&&e.kind!=="uncertain"){clearImage();$("session-state").textContent="Session non vérifiée";}
       status(e.kind==="auth"?"Autorisation requise":"Service ou action à vérifier");
       notice(e.message||"Erreur");result(e.message||"Erreur");
     }}
@@ -211,9 +211,15 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     const valid=typeof r?.session_id==="string"&&r.session_id&&
       (id?r.session_id===id&&r.closed===false:r.status==="connected");
     if(!valid){
-      clearSession();
-      notice(r?.status==="multiple_sessions"?"Plusieurs sessions : choisir un ID dans le menu avancé.":"Aucune session active. Saisir une adresse.");
-      return;
+      if(r?.status==="no_active_session"||r?.status==="multiple_sessions"||
+          (id&&r?.session_id===id&&r?.closed===true)){
+        clearSession();
+        notice(r?.status==="multiple_sessions"?"Plusieurs sessions : choisir un ID dans le menu avancé.":"Aucune session active. Saisir une adresse.");
+        return;
+      }
+      clearFields();clearImage();clearTabs();
+      $("session-state").textContent="Session non vérifiée";
+      throw new BridgeFailure("unknown","État de la session non confirmé.");
     }
     clearFields();clearImage();clearTabs();$("sid").value=r.session_id;
     await refreshView(r.session_id);
@@ -251,10 +257,12 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     // A network failure after dispatch leaves the action's outcome unknown.
     // Recover only by reading current session state; never send the action again.
     if(error.kind!=="temporary"&&error.kind!=="unknown")throw error;
-    try{await attachExisting(id);}
+    let verified=false;
+    try{await attachExisting(id);verified=true;}
     catch(e){if(e.kind==="auth")throw e;}
     if(ended)return;
-    throw new BridgeFailure("unknown","Action non confirmée. Vérifiez l’état de la page avant de recommencer.");
+    // Keep the fresh read-only result visible even though the write is uncertain.
+    throw new BridgeFailure(verified?"uncertain":"unknown","Action non confirmée. Vérifiez l’état de la page avant de recommencer.");
   }
   async function change(name,args={}){
     const session_id=needSid();
