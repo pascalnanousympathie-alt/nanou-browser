@@ -25,4 +25,4 @@ jobs:
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
   validate:
     needs: review-gate
-    uses: ./.github/workflows/dev-validation.yml
+    uses: pascalnanousympathie-alt/nanou-browser/.github/workflows/dev-validation.yml@f99f458e348d2dceaafd6ff24d8425e5221fcf5a

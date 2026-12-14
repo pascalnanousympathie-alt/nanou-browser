@@ -20,3 +20,5 @@ Branch feat/github-dev-execution. Baseline 236cca1: private QA 49262414238 (5/5)
 
 - 8c65ea6: 50 source tools; private QA 49267515667 5/5 (226 regression + 1 MCP/Chromium); portable QA 49267515802 5/5 including macOS; CodeQL 49267515762 passed, downloaded SARIF 16740941749 reviewed: 0 results. No deployed activation.
 - Development control candidate adds guarded owner-local dispatch, independent authenticated completion webhook and CI worker image packaging. New exact-head tests pending. Default branch registration, scoped token, separate TLS receiver, actual delivery/dispatch and publication remain unverified. No production or paid changes.
+
+- f99f458: all 12 CI jobs passed including CodeQL run 49268671053 (scan execution, findings not yet independently inspected for this SHA). New manual-dispatch registration revision pins the known passing reusable workflow and extends the private CI path filter. Registration and authenticated dispatch must be verified separately; no deployed activation.

@@ -7,6 +7,7 @@ on:
       - 'Dockerfile'
       - 'Dockerfile.private-worker'
       - '.github/workflows/private-mcp-auth.yml'
+      - '.github/workflows/dev-reviewed-dispatch.yml'
   workflow_dispatch:
 permissions:
   contents: read
