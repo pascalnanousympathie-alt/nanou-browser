@@ -1,0 +1,38 @@
+# Isolated private-access candidate. No changes to existing services.
+services:
+  - type: web
+    name: nanou-browser-private-candidate-50
+    runtime: docker
+    plan: free
+    region: oregon
+    repo: https://github.com/pascalnanousympathie-alt/nanou-browser
+    branch: infra/private-candidate-50
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: off
+    envVars:
+      - key: NANOU_AGENT_API_KEY
+        generateValue: true
+      - key: NANOU_BROWSER_MEMORY_PROFILE
+        value: low
+      - key: NANOU_MAX_SESSIONS
+        value: "1"
+      - key: NANOU_MAX_CONCURRENT_RUNS
+        value: "1"
+      - key: NANOU_MAX_QUEUED_RUNS
+        value: "4"
+      - key: NANOU_GITHUB_CI_READ_ENABLED
+        value: "true"
+      - key: NANOU_PRIVATE_MCP_TOKEN_ENABLED
+        value: "false"
+      - key: NANOU_PRIVATE_WORKSPACE_ENABLED
+        value: "false"
+      - key: NANOU_PRIVATE_WORKER_ENABLED
+        value: "false"
+      - key: NANOU_GITHUB_DISPATCH_ENABLED
+        value: "false"
+      - key: NANOU_GITHUB_WEBHOOK_ENABLED
+        value: "false"
+      - key: NANOU_RUN_RETENTION_DAYS
+        value: "7"
