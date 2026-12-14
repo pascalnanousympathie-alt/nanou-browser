@@ -98,3 +98,17 @@ viewport, screenshot, close and token disablement. This is a private QA
 fixture, not live hosting, external authenticated browser login, indefinite
 session survival or proof of safe arbitrary-code execution. No changes to
 production configuration or deployed services.
+
+
+## Low-memory Render recovery candidate
+
+Render service event history shows five OOM failures with a 512 MiB limit on
+2026-12-12/13. This is evidence of server restarts, not proof of OAuth token
+expiry. The automatic low-memory profile (cgroup <=768 MiB or Render auto)
+limits persistent sessions to one, explicitly managed tabs to two,
+autonomous runs to one and one-off search/fetch concurrency to one. It refuses
+to evict an active session or allocate a simultaneous temporary context, and
+uses a smaller default viewport. The normal profile remains available on
+larger hosts. No TLS, URL guard, credential, OAuth or permission checks are
+weakened. These admission controls reduce pressure but cannot guarantee that
+a heavy page fits within 512 MiB; actual deployed monitoring remains required.

@@ -8,8 +8,9 @@ from __future__ import annotations
 import asyncio
 from urllib.parse import urlsplit
 from uuid import uuid4
+from memory_profile import low_memory_mode
 
-MAX_EXPLICIT_TABS = 4
+MAX_EXPLICIT_TABS = 2 if low_memory_mode() else 4
 MAX_TEXT_SCAN = 12000
 
 

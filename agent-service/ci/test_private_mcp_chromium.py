@@ -60,6 +60,7 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
     monkeypatch.delenv("NANOU_PRIVATE_WORKSPACE_ENABLED", raising=False)
     monkeypatch.setattr(server, "configured_oauth", lambda: None)
     monkeypatch.setattr(server, "MAX_SESSIONS", 1)
+    monkeypatch.setattr(server, "LOW_MEMORY_MODE", True)
     pool = FixturePool()
     monkeypatch.setattr(server, "pool", pool)
     headers = {"Authorization": "Bearer " + KEY,
@@ -143,6 +144,10 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
                     "browser_find_text", "browser_resize_viewport"} <= names
             opened = call("browser_session_create", url=ORIGIN + "/")
             sid = opened["session_id"]
+            for name, arguments in (("browser_session_create", {"url": ORIGIN + "/"}),
+                                    ("browser_fetch", {"url": ORIGIN + "/"})):
+                _, refused = rpc("tools/call", {"name": name, "arguments": arguments})
+                assert "Low-memory profile" in refused["structuredContent"]["error"]
             assert opened["title"] == "Nanou private QA"
             assert "Nanou private QA" in call("browser_snapshot", session_id=sid)["text"]
             assert call("browser_fill", session_id=sid, target="css:#demo",

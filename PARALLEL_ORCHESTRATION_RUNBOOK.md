@@ -1,0 +1,9 @@
+# Private candidate delivery runbook
+
+Verify repo, branch, exact HEAD and git status. Never edit Android for MCP tasks. Each patch requires targeted tests, diff review, non-force push and exact-commit CI.
+
+1. Storage: bind managed runtime role through approved secret manager; dedicated DSN sslmode=verify-full, separate random 32-byte AES key. Never expose credentials or reuse Papi. Verify TLS and restricted role, save/reopen synthetic file, restart, encrypted backup and isolated restore.
+2. Worker: authorized separate Linux Docker host only; pinned image, reviewed digest allowlist, dedicated credential, loopback gateway behind restricted TLS proxy. No browser Docker socket, hostile-code promise or user tasks in CI. Test auth/source denial, timeout, output and cleanup.
+3. Reconnect: distinguish Render OOM/cold-start from OAuth expiry. Test low-memory profile. Owner logs into exact Auth0 tenant; verify rotating refresh and client grants without broader scopes or disabled expiry. Never read tokens.
+4. Release: exact SHA and CI 5/5; approved isolated private target and free quota; configure through secure channel, deploy, authenticated tools/list and E2E, rollback on failure. Stable service unchanged; no public release, merge or live payment without authorization.
+5. Backlog: implement genuine bounded binary, coding/build, document/media and checkpoint capabilities, not artificial tool count.

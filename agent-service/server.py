@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import wraps
 import hmac
 import ipaddress
 import json
@@ -29,6 +30,9 @@ from oauth_resource import configured_oauth
 from advanced_navigation import AdvancedNavigation
 from private_workspace import PrivateWorkspace
 from private_worker_bridge import worker_status, worker_execute
+from memory_profile import low_memory_mode, default_viewport
+
+LOW_MEMORY_MODE = low_memory_mode()
 
 private_workspace = PrivateWorkspace()
 
@@ -46,6 +50,8 @@ BROWSER_SESSION_CLEANUP_TIMEOUT_SECONDS = 3
 
 
 def _max_sessions() -> int:
+    if LOW_MEMORY_MODE:
+        return 1
     try:
         return max(1, min(8, int(os.environ.get("NANOU_MAX_SESSIONS", "8"))))
     except ValueError:
@@ -82,6 +88,8 @@ def _model_base_url() -> str:
 
 
 def _max_concurrent_runs() -> int:
+    if LOW_MEMORY_MODE:
+        return 1
     try:
         return max(1, min(5, int(os.environ.get("NANOU_MAX_CONCURRENT_RUNS", "3"))))
     except ValueError:
@@ -229,7 +237,7 @@ class BrowserPool:
             return
         await route.continue_()
 
-    async def _expire_sessions(self) -> None:
+    async def _expire_idle_sessions(self) -> None:
         now = time.time()
         expired = [
             key for key, value in self._sessions.items()
@@ -237,6 +245,11 @@ class BrowserPool:
         ]
         for key in expired:
             await self.close(key)
+
+    async def _expire_sessions(self) -> None:
+        await self._expire_idle_sessions()
+        if LOW_MEMORY_MODE and len(self._sessions) >= MAX_SESSIONS:
+            raise RuntimeError("Low-memory profile: close the active browser session before creating another.")
 
         # Always remove a live least-recently-used session until there is room
         # for the next creation. This also terminates safely if concurrent or
@@ -262,7 +275,7 @@ class BrowserPool:
                     )
                     context = await asyncio.wait_for(
                         browser.new_context(
-                            viewport={"width": 1365, "height": 900},
+                            viewport=default_viewport(LOW_MEMORY_MODE),
                             accept_downloads=False,
                             service_workers="block",
                         ),
@@ -692,6 +705,20 @@ def validate_fetch_limit(max_chars: int) -> int:
     return max_chars
 
 
+def _bounded_oneoff(function):
+    @wraps(function)
+    async def wrapped(*args, **kwargs):
+        if not LOW_MEMORY_MODE:
+            return await function(*args, **kwargs)
+        async with pool._create_lock:
+            await pool._expire_idle_sessions()
+            if pool._sessions:
+                raise RuntimeError("Low-memory profile: use the active session or close it before a separate search/fetch.")
+            return await function(*args, **kwargs)
+    return wrapped
+
+
+@_bounded_oneoff
 async def search_public_web(
     query: str,
     max_results: int = 5,
@@ -718,7 +745,7 @@ async def search_public_web(
         normalized_url = await _assert_public_url(search_url)
         browser = await pool._ensure_browser()
         context = await browser.new_context(
-            viewport={"width": 1365, "height": 900},
+            viewport=default_viewport(LOW_MEMORY_MODE),
             accept_downloads=False,
             service_workers="block",
         )
@@ -775,12 +802,13 @@ async def search_public_web(
             await context.close()
 
 
+@_bounded_oneoff
 async def fetch_public_page(url: str, max_chars: int = MAX_PAGE_TEXT) -> dict[str, Any]:
     normalized_url = await _assert_public_url(url)
     max_chars = validate_fetch_limit(max_chars)
     browser = await pool._ensure_browser()
     context = await browser.new_context(
-        viewport={"width": 1365, "height": 900},
+        viewport=default_viewport(LOW_MEMORY_MODE),
         accept_downloads=False,
         service_workers="block",
     )
@@ -820,7 +848,7 @@ def validate_fetch_urls(urls: list[str]) -> list[str]:
 async def fetch_public_pages(urls: list[str], max_chars: int = MAX_PAGE_TEXT) -> dict[str, Any]:
     urls = validate_fetch_urls(urls)
     max_chars = validate_fetch_limit(max_chars)
-    limiter = asyncio.Semaphore(3)
+    limiter = asyncio.Semaphore(1 if LOW_MEMORY_MODE else 3)
 
     async def one(url: str) -> dict[str, Any]:
         async with limiter:
@@ -1817,6 +1845,7 @@ async def healthz(_: Request) -> Response:
             "api_key_configured": bool(_api_key()),
             "oauth_configured": configured_oauth() is not None,
             "autonomous_model_configured": bool(_model_key()),
+            "browser_memory_profile": "low" if LOW_MEMORY_MODE else "standard",
             "active_runs": sum(1 for run in runs.records.values() if run.status in ("queued", "running")),
             "run_storage": runs.storage_mode,
             "run_history_retention_days": retention_days(),

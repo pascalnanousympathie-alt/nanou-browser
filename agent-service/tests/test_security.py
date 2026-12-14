@@ -654,6 +654,7 @@ def test_expire_sessions_evicts_oldest_without_looping_over_capacity(monkeypatch
     class FakePage:
         pass
 
+    monkeypatch.setattr(server, "LOW_MEMORY_MODE", False)
     monkeypatch.setattr(server, "MAX_SESSIONS", 2)
     now = server.time.time()
     pool = BrowserPool()
@@ -784,6 +785,7 @@ def test_concurrent_creates_respect_session_cap(monkeypatch):
     async def fake_browser():
         return FakeBrowser()
 
+    monkeypatch.setattr(server, "LOW_MEMORY_MODE", False)
     monkeypatch.setattr(server, "MAX_SESSIONS", 2)
     monkeypatch.setattr(server, "_assert_public_url", fake_assert_public_url)
     pool = BrowserPool()
@@ -801,7 +803,9 @@ def test_concurrent_creates_respect_session_cap(monkeypatch):
 
 
 def test_max_sessions_setting_is_bounded(monkeypatch):
+    import server
     from server import _max_sessions
+    monkeypatch.setattr(server, "LOW_MEMORY_MODE", False)
 
     monkeypatch.setenv("NANOU_MAX_SESSIONS", "2")
     assert _max_sessions() == 2
