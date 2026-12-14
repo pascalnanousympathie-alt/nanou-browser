@@ -35,3 +35,35 @@ Docker execution host; a dedicated authorized execution machine with
 appropriate stronger sandboxing, network/storage policy, authentication,
 request admission, auditing and security review remains necessary before
 connecting this runner to MCP. No new paid services are authorized.
+
+
+## Reviewed-source gateway and MCP tool (development candidate)
+
+The owner MCP tool `worker_execute_reviewed_python` sends bounded UTF-8 source
+to a single operator-configured HTTPS endpoint, with certificate verification,
+no redirects or ambient proxy, a dedicated revocable bearer credential and
+one in-flight request per browser process. Both sides remain disabled by
+default. `worker_execution_status` reports configuration, not host availability.
+
+On a separate explicitly authorized Linux Docker execution host, the
+`private_worker_gateway.py` process binds to 127.0.0.1:8767. It accepts only
+POST /v1/execute with exact request framing, its dedicated credential, a
+1-20 second timeout, and an exact SHA-256 source digest pre-approved by the
+operator. It then delegates to the existing pinned-image, non-root,
+network-disabled, resource-bounded Docker runner. Configure an operator
+managed TLS reverse proxy with request size/rate limits and restricted
+network access; do not publish the loopback service or the Docker daemon.
+Keep browser, payment, database and OAuth secrets off this host.
+
+Gateway configuration (names only): NANOU_PRIVATE_WORKER_GATEWAY_ENABLED,
+NANOU_PRIVATE_WORKER_AUTH_TOKEN, NANOU_PRIVATE_WORKER_IMAGE_ID,
+NANOU_PRIVATE_WORKER_REVIEWED_SHA256 (comma-separated lowercase SHA-256
+digests of reviewed sources). Browser configuration:
+NANOU_PRIVATE_WORKER_ENABLED, NANOU_PRIVATE_WORKER_ENDPOINT,
+NANOU_PRIVATE_WORKER_AUTH_TOKEN. Use a separate random credential in the
+approved secret manager; never reuse owner/OAuth credentials.
+
+This is a reviewed-code execution candidate, not unrestricted or hostile-code
+sandboxing. A dedicated host, TLS and network validation, revocation, independent
+security review and actual deployed MCP end-to-end test remain rollout gates.
+GitHub Actions runs fixed checked-in synthetic code only, never customer tasks.

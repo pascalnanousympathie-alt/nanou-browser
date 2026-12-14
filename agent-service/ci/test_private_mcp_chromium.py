@@ -110,11 +110,33 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             assert r.status_code == 202
             _, listed = rpc("tools/list")
             names = {t["name"] for t in listed["tools"]}
-            assert len(names) == 44
+            assert len(names) == 45
+            assert "worker_execute_reviewed_python" in names
             assert {"file_append", "file_replace", "file_read_lines"} <= names
             assert "worker_execution_status" in names
             monkeypatch.delenv("NANOU_PRIVATE_WORKER_ENABLED", raising=False)
             assert call("worker_execution_status") == {"status": "disabled", "execution_available": False}
+            _, worker_disabled = rpc("tools/call", {"name": "worker_execute_reviewed_python", "arguments": {"source": "print(1)"}})
+            assert "error" in worker_disabled["structuredContent"]
+            import private_worker_bridge as bridge
+            from private_worker_gateway import Settings, dispatch
+            from hashlib import sha256
+            source = "print(7)"
+            synthetic_worker_key = "z" * 43
+            settings = Settings(synthetic_worker_key, "sha256:"+"a"*64,
+                                frozenset({sha256(source.encode()).hexdigest()}))
+            result = {"status":"completed", "output":"7\n", "exit_code":0, "cleanup_verified":True}
+            monkeypatch.setenv("NANOU_PRIVATE_WORKER_ENABLED", "true")
+            monkeypatch.setenv("NANOU_PRIVATE_WORKER_ENDPOINT", "https://worker.example.org/v1/execute")
+            monkeypatch.setenv("NANOU_PRIVATE_WORKER_AUTH_TOKEN", synthetic_worker_key)
+            monkeypatch.setattr(bridge, "_post", lambda url, token, payload:
+                                dispatch(settings, "Bearer "+token, json.dumps(payload).encode(),
+                                         lambda *args: result))
+            assert call("worker_execute_reviewed_python", source=source) == result
+            _, worker_denied = rpc("tools/call", {"name":"worker_execute_reviewed_python",
+                                                  "arguments":{"source":"print(8)"}})
+            assert "error" in worker_denied["structuredContent"]
+            monkeypatch.delenv("NANOU_PRIVATE_WORKER_ENABLED")
             assert {"file_list", "file_info", "file_read", "file_create", "file_write",
                     "file_copy", "file_move", "file_search"} <= names
             assert {"browser_tab_create", "browser_tab_switch", "browser_open_ui",

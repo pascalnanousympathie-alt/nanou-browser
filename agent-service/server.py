@@ -28,7 +28,7 @@ from run_store import PostgresRunStore, retention_days
 from oauth_resource import configured_oauth
 from advanced_navigation import AdvancedNavigation
 from private_workspace import PrivateWorkspace
-from private_worker_bridge import worker_status
+from private_worker_bridge import worker_status, worker_execute
 
 private_workspace = PrivateWorkspace()
 
@@ -1653,6 +1653,12 @@ async def browser_resize_viewport(session_id: str, width: int, height: int) -> d
 async def worker_execution_status() -> dict[str, Any]:
     """Report private worker readiness without executing code or exposing configuration."""
     return worker_status()
+
+
+@mcp.tool()
+async def worker_execute_reviewed_python(source: str, timeout_seconds: int = 10) -> dict[str, Any]:
+    """Execute operator-reviewed Python on a separate configured isolated worker. No browser-host execution."""
+    return await asyncio.to_thread(worker_execute, source, timeout_seconds)
 
 
 @mcp.tool()
