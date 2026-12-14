@@ -158,3 +158,37 @@ def test_jwks_failure_does_not_authorize(monkeypatch, config, keys):
 
     monkeypatch.setattr(verifier, "_fetch_jwks", broken)
     assert not asyncio.run(verifier.verify(issue(config, keys)))
+
+
+def test_opt_in_offline_access_is_negotiation_not_authorization(config, keys):
+    from dataclasses import replace
+    enabled = replace(config, request_offline_access=True)
+    assert config.metadata()["scopes_supported"] == ["nanou:mcp"]
+    assert enabled.metadata()["scopes_supported"] == ["nanou:mcp", "offline_access"]
+    assert 'scope="nanou:mcp offline_access"' in enabled.challenge()
+    verifier = fake_verifier(enabled, keys)
+    async def check():
+        assert await verifier.verify(issue(enabled, keys))
+        assert await verifier.verify(issue(enabled, keys, scope="nanou:mcp offline_access"))
+        assert not await verifier.verify(issue(enabled, keys, scope="offline_access"))
+        assert not await verifier.verify(issue(enabled, keys, sub="another-user"))
+        now = int(time.time())
+        assert not await verifier.verify(issue(enabled, keys, iat=now - 7200, exp=now - 3600))
+        assert not await verifier.verify(issue(enabled, keys, iat=now, exp=now + 3601))
+    asyncio.run(check())
+
+
+def test_offline_access_cannot_be_the_required_api_permission(config):
+    from dataclasses import replace
+    with pytest.raises(ValueError):
+        replace(config, scope="offline_access", request_offline_access=True)
+
+
+def test_refresh_opt_in_is_part_of_cached_configuration(monkeypatch, config):
+    for k, v in zip(oauth.CONFIG_KEYS, (config.issuer, config.jwks_url, config.resource,
+                                        config.owner_sub, config.client_id, config.scope)):
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("NANOU_OAUTH_REQUEST_OFFLINE_ACCESS", raising=False)
+    assert oauth.configured_oauth().settings.requested_scopes == ["nanou:mcp"]
+    monkeypatch.setenv("NANOU_OAUTH_REQUEST_OFFLINE_ACCESS", "true")
+    assert oauth.configured_oauth().settings.requested_scopes == ["nanou:mcp", "offline_access"]

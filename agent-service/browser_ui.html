@@ -25,6 +25,7 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
 <label class="field"><span>URL public (HTTPS)</span><input id="url" type="url" value="https://example.com" autocomplete="off" spellcheck="false"></label>
 <button id="open">Open session</button><button id="go" class="alt">Navigate</button>
 </div><div class="row box"><label class="field"><span>Session ID</span><input id="sid" placeholder="Current browser session ID" autocomplete="off" spellcheck="false"></label><button id="back" class="alt">Back</button><button id="snapshot" class="alt">Inspect</button><button id="screenshot" class="alt">Screenshot</button><button id="close" class="alt">Close</button></div>
+<div class="row box"><label class="field"><span>Managed tabs</span><select id="tabs"><option value="">Refresh tabs</option></select></label><button id="tabs-list" class="alt">Tabs</button><button id="tabs-open" class="alt">New tab</button><button id="tabs-switch" class="alt">Switch</button><button id="tabs-close" class="alt">Close tab</button><button id="reload" class="alt">Reload (GET)</button></div>
 </section>
 <div class="grid">
 <section class="panel full"><h2>Écran navigateur</h2><div class="preview"><div id="placeholder" class="placeholder">Open a public URL, then press Screenshot. No hidden login data is shown here.</div><img id="shot" alt="Screenshot of the connected Nanou Chromium session"></div></section>
@@ -58,7 +59,11 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
     $("placeholder").style.display = "block";
     result("");
   }
-  $("sid").oninput = clearView;
+  function clearTabs() {
+    $("tabs").replaceChildren(new Option("Refresh tabs", ""));
+  }
+  function clearSessionView() { clearView(); clearTabs(); }
+  $("sid").oninput = clearSessionView;
   $("target").oninput = () => {
     $("choices").replaceChildren();
     $("fields").value = "";
@@ -98,13 +103,13 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
       if (msg.error) p.reject(new Error(msg.error.message || "MCP error")); else p.resolve(msg.result);
     } else if (msg.method === "ui/notifications/tool-input") {
       const initial = msg.params?.arguments?.session_id;
-      if (typeof initial === "string" && initial && initial !== sid()) { clearView(); $("sid").value = initial; }
+      if (typeof initial === "string" && initial && initial !== sid()) { clearSessionView(); $("sid").value = initial; }
     } else if (msg.method === "ui/notifications/tool-result") {
       const initial = msg.params?.structuredContent?.session_id;
-      if (typeof initial === "string" && initial && initial !== sid()) { clearView(); $("sid").value = initial; }
+      if (typeof initial === "string" && initial && initial !== sid()) { clearSessionView(); $("sid").value = initial; }
     } else if (msg.method === "ui/notifications/teardown") {
       for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error("View closed")); }
-      pending.clear(); clearView(); $("sid").value = ""; ready = false; status("Disconnected");
+      pending.clear(); clearSessionView(); $("sid").value = ""; ready = false; status("Disconnected");
     }
   });
   async function connect() {
@@ -135,8 +140,43 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
   }
   function needSid(){ if(!sid()) throw new Error("Open a session first."); return sid(); }
   function needTarget(){ const t=$("target").value.trim(); if(!t) throw new Error("Enter a visible target or css selector."); return t; }
-  $("open").onclick = () => action(async () => { const r=await callTool("browser_session_create",{url:$("url").value.trim()}); if(!r.session_id) throw Error(r.error || "No session_id"); clearView(); $("sid").value=r.session_id; result(r); });
+  $("open").onclick = () => action(async () => { const r=await callTool("browser_session_create",{url:$("url").value.trim()}); if(!r.session_id) throw Error(r.error || "No session_id"); clearSessionView(); $("sid").value=r.session_id; result(r); });
   $("go").onclick = () => action(async () => result(await callTool("browser_navigate",{session_id:needSid(),url:$("url").value.trim()})));
+  async function refreshTabs(session_id) {
+    const data = await callTool("browser_tabs_list", {session_id});
+    if (sid() !== session_id) return;
+    clearTabs();
+    for (const tab of (data.tabs || [])) {
+      $("tabs").add(new Option((tab.active ? "● " : "") + (tab.title || tab.url || "Tab"), tab.tab_id));
+      if (tab.active) $("tabs").value = tab.tab_id;
+    }
+    result(data);
+  }
+  function needTab(){ const t=$("tabs").value; if(!t) throw new Error("Refresh and select a tab first."); return t; }
+  $("tabs-list").onclick = () => action(async () => refreshTabs(needSid()));
+  $("tabs-open").onclick = () => action(async () => {
+    const session_id = needSid();
+    clearSessionView();
+    await callTool("browser_tab_create",{session_id,url:$("url").value.trim()});
+    if (sid() === session_id) await refreshTabs(session_id);
+  });
+  $("tabs-switch").onclick = () => action(async () => {
+    const session_id = needSid(), tab_id = needTab();
+    clearSessionView();
+    await callTool("browser_tab_switch",{session_id,tab_id});
+    if (sid() === session_id) await refreshTabs(session_id);
+  });
+  $("tabs-close").onclick = () => action(async () => {
+    const session_id = needSid(), tab_id = needTab();
+    clearSessionView();
+    await callTool("browser_tab_close",{session_id,tab_id});
+    if (sid() === session_id) await refreshTabs(session_id);
+  });
+  $("reload").onclick = () => action(async () => {
+    const session_id = needSid();
+    clearView();
+    result(await callTool("browser_reload",{session_id}));
+  });
   $("snapshot").onclick = () => action(async () => result(await callTool("browser_snapshot",{session_id:needSid()})));
   $("back").onclick = () => action(async () => {
     const session_id = needSid();
@@ -157,7 +197,7 @@ small{color:var(--dim)}.box{margin-top:10px}.actions{display:flex;gap:8px;flex-w
   $("check").onclick = () => action(async () => result(await callTool("browser_check",{session_id:needSid(),target:needTarget(),checked:true})));
   $("uncheck").onclick = () => action(async () => result(await callTool("browser_check",{session_id:needSid(),target:needTarget(),checked:false})));
   for (const dir of ["up","down"]) $( "scroll-"+dir ).onclick = () => action(async () => result(await callTool("browser_scroll",{session_id:needSid(),direction:dir,pixels:600})));
-  $("close").onclick = () => action(async () => { const r=await callTool("browser_session_close",{session_id:needSid()}); clearView(); $("sid").value=""; result(r); });
+  $("close").onclick = () => action(async () => { const r=await callTool("browser_session_close",{session_id:needSid()}); clearSessionView(); $("sid").value=""; result(r); });
   $("screenshot").onclick = () => action(async () => {
     // Image tool results travel as MCP content. Never render arbitrary HTML from a website.
     const session_id = needSid();

@@ -8,6 +8,11 @@ WORKDIR /app
 COPY agent-service/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY agent-service/server.py /app/server.py
+COPY agent-service/advanced_navigation.py /app/advanced_navigation.py
+COPY agent-service/memory_profile.py /app/memory_profile.py
+COPY agent-service/private_workspace.py /app/private_workspace.py
+COPY agent-service/private_worker_bridge.py /app/private_worker_bridge.py
+COPY agent-service/private_workspace_store.py /app/private_workspace_store.py
 COPY agent-service/oauth_resource.py /app/oauth_resource.py
 COPY agent-service/browser_ui.html /app/browser_ui.html
 COPY agent-service/credential_vault.py /app/credential_vault.py

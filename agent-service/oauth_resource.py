@@ -59,6 +59,7 @@ class OAuthSettings:
     owner_sub: str
     client_id: str
     scope: str
+    request_offline_access: bool = False
 
     def __post_init__(self):
         for value in (self.issuer, self.jwks_url, self.resource):
@@ -73,22 +74,30 @@ class OAuthSettings:
                 raise ValueError("A fixed owner subject and client ID are required.")
         if not re.fullmatch(r"[A-Za-z0-9:_-]{1,80}", self.scope):
             raise ValueError("A single explicit OAuth scope is required.")
+        if type(self.request_offline_access) is not bool or self.scope == "offline_access":
+            raise ValueError("Invalid refresh negotiation configuration.")
 
     @property
     def metadata_url(self) -> str:
         p = urlsplit(self.resource)
         return f"{p.scheme}://{p.netloc}/.well-known/oauth-protected-resource/mcp"
 
+    @property
+    def requested_scopes(self) -> list[str]:
+        # Offline access requests renewal, never API authorization.
+        return [self.scope, "offline_access"] if self.request_offline_access else [self.scope]
+
     def metadata(self) -> dict:
         return {
             "resource": self.resource,
             "authorization_servers": [self.issuer],
-            "scopes_supported": [self.scope],
+            "scopes_supported": self.requested_scopes,
             "bearer_methods_supported": ["header"],
         }
 
     def challenge(self) -> str:
-        return f'Bearer resource_metadata="{self.metadata_url}", scope="{self.scope}"'
+        scopes = " ".join(self.requested_scopes)
+        return f'Bearer resource_metadata="{self.metadata_url}", scope="{scopes}"'
 
 
 class OAuthVerifier:
@@ -187,15 +196,16 @@ class OAuthVerifier:
 
 
 @lru_cache(maxsize=4)
-def _verifier(values: tuple[str, ...]) -> OAuthVerifier | None:
+def _verifier(values: tuple[str, ...], request_offline_access: bool = False) -> OAuthVerifier | None:
     if not all(values):
         return None
     try:
-        return OAuthVerifier(OAuthSettings(*values))
+        return OAuthVerifier(OAuthSettings(*values, request_offline_access=request_offline_access))
     except ValueError:
         # Keep the legacy Bearer guard intact; never publish invalid metadata.
         return None
 
 
 def configured_oauth() -> OAuthVerifier | None:
-    return _verifier(tuple(os.environ.get(key, "").strip() for key in CONFIG_KEYS))
+    return _verifier(tuple(os.environ.get(key, "").strip() for key in CONFIG_KEYS),
+                     os.environ.get("NANOU_OAUTH_REQUEST_OFFLINE_ACCESS") == "true")

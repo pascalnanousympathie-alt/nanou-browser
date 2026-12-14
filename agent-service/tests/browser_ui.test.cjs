@@ -26,11 +26,15 @@ test('MCP panel selects fields without submitting and clears prior session data'
     const result = {hostCapabilities:{serverTools:{}}};
     if (msg.method === 'tools/call') {
       calls.push(msg.params);
+      if (msg.params.name === 'browser_tabs_list') {
+        result.structuredContent = {tabs:[{tab_id:'tab-a',active:true,title:'First'},{tab_id:'tab-b',active:false,title:'Second'}]};
+      } else {
       result.structuredContent = {controls:[
         {label:'City', type:'select', options:['Tana','Toamasina']},
         {label:'Password', type:'password'}, {label:'Disabled', disabled:true},
         {label:'css:input'}, {label:'Code'}, {label:'Code postal'}
       ]};
+      }
     }
     receive({source:parent, data:{jsonrpc:'2.0',id:msg.id,result}});
   }};
@@ -58,7 +62,20 @@ test('MCP panel selects fields without submitting and clears prior session data'
   assert.equal(fields.shot.src,undefined);
   assert.equal(fields.value.value,'');
   assert.equal(fields.choices.items.length,0);
+  await fields['tabs-list'].onclick();
+  assert.equal(calls[3].name,'browser_tabs_list');
+  assert.equal(fields.tabs.value,'tab-a');
+  fields.tabs.value='tab-b';
+  fields.shot.src='previous-tab';
+  fields.target.value='Old field';
+  await fields['tabs-switch'].onclick();
+  assert.equal(calls[4].name,'browser_tab_switch');
+  assert.equal(calls[4].arguments.tab_id,'tab-b');
+  assert.equal(calls[5].name,'browser_tabs_list');
+  assert.equal(fields.shot.src,undefined);
+  assert.equal(fields.target.value,'');
   fields.target.value='City';
   fields.sid.oninput();
+  assert.equal(fields.tabs.value,'');
   assert.equal(fields.target.value,'');
 });

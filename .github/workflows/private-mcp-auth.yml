@@ -1,0 +1,132 @@
+name: Private MCP authentication QA
+on:
+  push:
+    branches: [feat/private-oauth-reconnect]
+    paths:
+      - 'agent-service/**'
+      - 'Dockerfile'
+      - 'Dockerfile.private-worker'
+      - '.github/workflows/private-mcp-auth.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: agent-service
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install checked-in dependencies
+        run: python -m pip install -r requirements.txt
+      - name: OAuth and private-token regression
+        run: python -m pytest -q tests/test_oauth_resource.py tests/test_private_mcp_token.py tests/test_advanced_navigation.py tests/test_credentials.py tests/test_private_workspace.py tests/test_private_workspace_store.py tests/test_private_worker.py tests/test_private_worker_bridge.py
+      - name: Interactive panel regression
+        run: node --test tests/browser_ui.test.cjs
+
+  private-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build exact private candidate without publication
+        run: |
+          set -euo pipefail
+          git archive HEAD | docker build --tag nanou-private-ci:local -
+          docker run --rm --network none --entrypoint python nanou-private-ci:local -c 'import server; import advanced_navigation; import private_workspace; import private_workspace_store; assert server.app is not None; print("Private image import PASS")'
+  private-chromium:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install service and Chromium
+        run: |
+          python -m pip install -r agent-service/requirements.txt
+          python -m pip check
+          python -m playwright install --with-deps chromium
+      - name: Full private regression and authenticated real browser smoke
+        env:
+          PYTHONPATH: agent-service
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m pytest -q --tb=short -p no:cacheprovider agent-service/tests
+          # MCP StreamableHTTPSessionManager is single-use per process.
+          python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_private_mcp_chromium.py
+
+  private-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install dedicated storage test dependencies
+        run: python -m pip install -r agent-service/requirements.txt
+      - name: Actual isolated PostgreSQL encrypted workspace
+        shell: bash
+        env:
+          PYTHONPATH: agent-service
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          pg_bin="$(pg_config --bindir)"
+          test -x "$pg_bin/initdb"
+          base="$(mktemp -d /tmp/nanou-private-pg.XXXXXX)"
+          chmod 700 "$base"
+          mkdir -m 700 "$base/socket"
+          started=no
+          cleanup() {
+            if [ "$started" = yes ]; then
+              "$pg_bin/pg_ctl" -D "$base/data" -m fast -w stop
+            fi
+          }
+          trap cleanup EXIT
+          "$pg_bin/initdb" -D "$base/data" --username=nanou_workspace_owner --auth-local=trust --auth-host=reject --no-locale -E UTF8
+          "$pg_bin/pg_ctl" -D "$base/data" -l "$base/server.log" -o "-k $base/socket -h '' -p 54572" -w start
+          started=yes
+          export PGHOST="$base/socket" PGPORT=54572 PGUSER=nanou_workspace_owner
+          "$pg_bin/createdb" nanou_browser_private_workspace
+          export PGDATABASE=nanou_browser_private_workspace
+          "$pg_bin/psql" -v ON_ERROR_STOP=1 -c 'CREATE ROLE nanou_workspace_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+          "$pg_bin/psql" -v ON_ERROR_STOP=1 -f agent-service/private_migrations/001_workspace.sql
+          export NANOU_TEST_PRIVATE_WORKSPACE_DSN="host=$base/socket port=54572 user=nanou_workspace_runtime dbname=nanou_browser_private_workspace"
+          python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_private_workspace_postgres.py
+
+  private-worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Build dedicated worker and run trusted synthetic isolation tests
+        env:
+          PYTHONPATH: agent-service
+          PYTHONDONTWRITEBYTECODE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install 'pytest>=8.3,<9'
+          git archive HEAD | docker build -f Dockerfile.private-worker --tag nanou-private-worker-ci:local -
+          export NANOU_TEST_WORKER_IMAGE="$(docker image inspect --format '{{.Id}}' nanou-private-worker-ci:local)"
+          python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_private_worker_docker.py

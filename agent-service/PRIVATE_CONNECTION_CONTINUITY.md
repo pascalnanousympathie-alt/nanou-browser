@@ -1,0 +1,114 @@
+# Private MCP connection continuity (candidate)
+
+## Verified baseline, 2026-12-13
+
+- Existing owner service uses bearer authentication; the OAuth Interactive
+  Preview is a separate Render service. Both remain private and auto-deploy off.
+- Preview protected resource metadata: HTTP 200, exact /mcp audience,
+  advertised API permission nanou:mcp. Auth0 discovery: HTTP 200, advertises
+  refresh_token grant and offline_access scope. Unauthenticated MCP: HTTP 401
+  with resource metadata challenge. These probes do not prove the actual
+  client/API refresh grant is enabled or a refresh token was issued.
+- Existing access-token validator requires valid signature, issuer, audience,
+  client, owner, scope, and expiry with at most 3600 seconds lifetime. Do not
+  weaken it. Browser session idle cleanup is independent (30 minutes).
+- Render Free can sleep after 15 minutes of inactivity. An HTTP timeout or
+  browser session expiry is not proof of OAuth expiry.
+- The authenticated Auth0 dashboard is not available (login required);
+  provider/client configuration and the observed ChatGPT reconnect cause
+  remain unverified. Never access or log tokens to diagnose this.
+
+## Opt-in renewal negotiation
+
+This candidate introduces NANOU_OAUTH_REQUEST_OFFLINE_ACCESS=true.
+It is OFF by default. With the flag, resource metadata and the challenge
+advertise nanou:mcp plus offline_access. offline_access never grants tool
+access by itself. The access-token expiry, all existing identity checks,
+and the owner's API bearer boundary remain unchanged.
+
+Before enabling: inspect the exact dedicated Auth0 API's Allow Offline Access
+and the exact registered ChatGPT client's authorization-code / refresh-token
+grants; verify bounded, rotating refresh tokens and revocation are supported
+without tenant-wide changes. Preserve the existing client identity. Do not
+grant broader API permissions or disable expiry. Keep credentials in Auth0
+and ChatGPT's secure connection store. Obtain any new consent through the
+official linking UI, then test a real refresh after access-token expiry,
+including wrong-owner rejection and stable resource identity. ChatGPT as the
+OAuth client owns refresh storage and exchange; the resource server cannot
+guarantee host-side renewal by metadata alone.
+
+No live service, Auth0 tenant, plugin permissions, payment receiver or
+public launch is changed by this candidate. Verify CI before authorizing
+the exact private preview deployment. Restore default configuration if
+provider grant or reauthorization fails. Do not keep Render awake using
+artificial traffic or spend money without approval.
+
+References:
+- https://developers.openai.com/plugins/build/auth
+- https://auth0.com/blog/secure-and-deploy-remote-mcp-servers-with-auth0-and-cloudflare/
+- https://render.com/docs/free
+- https://help.openai.com/en/articles/20001280-using-cloud-browser-in-chatgpt
+
+## Owner-only opaque API-key alternative
+
+The private-preview candidate optionally accepts a separate high-entropy
+opaque API token on the exact /mcp route, not an everlasting OAuth JWT.
+NANOU_PRIVATE_MCP_TOKEN_ENABLED must be exactly true and the separate
+NANOU_PRIVATE_MCP_TOKEN must be a 43-128 character URL-safe token generated
+with a cryptographic RNG (at least 32 random bytes), stored only in the
+hosting secret manager. It must not equal the existing REST owner key.
+Do not put it in source, logs, URLs or chat. By default it is disabled.
+The token remains valid until the operator disables, removes or rotates it;
+OAuth signature, expiry, client and identity checks remain unchanged.
+A valid existing owner service configuration is still mandatory. The token
+never authorizes REST credential approvals, admin routes, or any new tool.
+Reject duplicate Authorization headers and malformed non-ASCII credentials.
+
+Only configure a distinct private API-key connection through the official
+ChatGPT UI if that connection type is supported. Do not alter the existing
+OAuth connection or reuse the privileged owner key as this token. The host
+may still require reconnection; no server code can override its policy.
+The stable original private service is not changed. Deploy only after
+private-auth CI and explicit approval of the target. Review MCP tool-level
+permissions before attaching this connection. Revocation must be tested.
+No public release, arbitrary execution worker or payment changes.
+
+## Private owner navigation candidate
+
+Backport the seven existing, bounded advanced navigation tools from the
+validated development branch 5b50330, without replacing the private preview
+entrypoint or importing public billing/tenant configuration. The interactive
+panel gains explicit managed-tab selection, switch, create, close, and GET
+reload. A switch or close invalidates prior saved-login approval; only the
+same session's managed tabs are selectable. The authorization route rechecks
+the session identity under its lock after URL validation. The existing
+private MCP candidate now declares 32 owner tools (25 + 7); the installed
+preview still declares 25 until an approved deployment and client rescan.
+This is not an arbitrary cloud terminal or a complete GPT Work replacement.
+
+## Packaged release validation
+
+The backported server imports advanced_navigation, so the previous owner
+Dockerfile was incomplete. Copy that exact module into the image. The
+private branch's CI builds the committed image without publishing it and
+checks the actual import offline. A separate Linux job runs the full
+private regression suite and an authenticated MCP initialization/list/call
+flow through real Chromium, a fixed synthetic page, form editing, tabs,
+viewport, screenshot, close and token disablement. This is a private QA
+fixture, not live hosting, external authenticated browser login, indefinite
+session survival or proof of safe arbitrary-code execution. No changes to
+production configuration or deployed services.
+
+
+## Low-memory Render recovery candidate
+
+Render service event history shows five OOM failures with a 512 MiB limit on
+2026-12-12/13. This is evidence of server restarts, not proof of OAuth token
+expiry. The automatic low-memory profile (cgroup <=768 MiB or Render auto)
+limits persistent sessions to one, explicitly managed tabs to two,
+autonomous runs to one and one-off search/fetch concurrency to one. It refuses
+to evict an active session or allocate a simultaneous temporary context, and
+uses a smaller default viewport. The normal profile remains available on
+larger hosts. No TLS, URL guard, credential, OAuth or permission checks are
+weakened. These admission controls reduce pressure but cannot guarantee that
+a heavy page fits within 512 MiB; actual deployed monitoring remains required.
