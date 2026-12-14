@@ -31,3 +31,6 @@ Manual workflow dev-reviewed-dispatch.yml accepts only an expected SHA and gates
 
 ## Manual workflow registration
 A narrowly scoped default-branch registration uses the same manual-only dispatcher blob as the candidate. The reusable development validation workflow definition is pinned to the passing f99f458 commit; actions/checkout inside it uses the caller's reviewed GITHUB_SHA. The gate rejects any Android ref before checkout. No Android sources or existing Android workflows are edited; the registration commit is CI-skipped only to avoid triggering the unrelated Android APK push workflow. Candidate CI remains enabled. Verify identical blob hashes, active workflow metadata, and one actual workflow_dispatch run on the reviewed MCP ref before declaring activation. The owner-local dispatch remains opt-in; a separate token is not created or stored by registration.
+
+## Independent manual Linux verification
+The manual dispatcher now performs fixed Linux x64 control regression checks directly after the exact-SHA gate. Its independent concurrency group cannot cancel the automatic multi-OS validation. The reusable dev-validation workflow remains available and all automatic CI gates remain required. This supersedes the earlier pinned reusable invocation for manual dispatch only. No arbitrary code execution, new credentials or production deploy.
