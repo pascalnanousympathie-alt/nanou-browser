@@ -1,88 +1,92 @@
-// Run with node --test agent-service/tests/browser_ui.test.cjs
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const vm = require('node:vm');
-const fs = require('node:fs');
-const path = require('node:path');
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const vm=require("node:vm");
+const fs=require("node:fs");
+const path=require("node:path");
+const html=fs.readFileSync(path.join(__dirname,"../browser_ui.html"),"utf8");
 
-test('MCP panel selects fields without submitting and clears prior session data', async () => {
-  const html = fs.readFileSync(path.join(__dirname, '../browser_ui.html'), 'utf8');
-  const fields = {};
-  class Option {
-    constructor(text, value) { Object.assign(this, {text, value}); }
+async function harness({active=false, image=true, fullscreen=true}={}){
+  const fields={},calls=[],requests=[];
+  class Option{constructor(text,value){Object.assign(this,{text,value});}}
+  for(const [,id] of html.matchAll(/ id="([^"]+)"/g)){
+    fields[id]={style:{},value:"",items:[],add(o){this.items.push(o);},
+      replaceChildren(...items){this.items=items;this.value="";},removeAttribute(k){delete this[k];}};
   }
-  for (const [,id] of html.matchAll(/ id="([^"]+)"/g)) {
-    fields[id] = {
-      style: {}, value: '', items: [],
-      add(o) { this.items.push(o); },
-      replaceChildren(...items) { this.items = items; this.value = ''; },
-      removeAttribute(name) { delete this[name]; }
-    };
-  }
-  let receive;
-  const calls = [];
-  const parent = { postMessage(msg) {
-    if (!msg.id) return;
-    const result = {hostCapabilities:{serverTools:{}}};
-    if (msg.method === 'tools/call') {
-      calls.push(msg.params);
-      if (msg.params.name === 'browser_session_status') {
-        result.structuredContent = {status:'connected',session_id:'resumed',idle_ttl_seconds:28800};
-      } else if (msg.params.name === 'browser_tabs_list') {
-        result.structuredContent = {tabs:[{tab_id:'tab-a',active:true,title:'First'},{tab_id:'tab-b',active:false,title:'Second'}]};
-      } else {
-      result.structuredContent = {controls:[
-        {label:'City', type:'select', options:['Tana','Toamasina']},
-        {label:'Password', type:'password'}, {label:'Disabled', disabled:true},
-        {label:'css:input'}, {label:'Code'}, {label:'Code postal'}
-      ]};
-      }
+  let receive, current=active?"s1":"", url="https://example.org/actual", selected="tab-a", blocked=false, sends=0;
+  const parent={postMessage(msg){
+    if(!msg.id)return;
+    requests.push(msg);
+    let result={hostCapabilities:{serverTools:{}},hostContext:{availableDisplayModes:fullscreen?["inline","fullscreen"]:["inline"],displayMode:"inline"}};
+    if(msg.method==="ui/request-display-mode")result={mode:msg.params.mode};
+    if(msg.method==="tools/call"){
+      const {name,arguments:a}=msg.params;calls.push(msg.params);
+      let v={};
+      if(name==="browser_session_status")v=current?(a.session_id?{session_id:current,closed:false}:{status:"connected",session_id:current}):{status:"no_active_session"};
+      else if(name==="browser_session_create"){current="s1";url=a.url;v={session_id:current,url};}
+      else if(name==="browser_tabs_list")v={tabs:[{tab_id:"tab-a",active:selected==="tab-a",title:"First",url},{tab_id:"tab-b",active:selected==="tab-b",title:"Second",url:"https://example.org/second"}]};
+      else if(name==="browser_screenshot"){result=image?{content:[{type:"image",mimeType:"image/png",data:"aW1hZ2U="}]}:{content:[]};receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});return;}
+      else if(name==="browser_navigate"){url=a.url;v={session_id:current,url};}
+      else if(name==="browser_tab_switch"){selected=a.tab_id;v={session_id:current};}
+      else if(name==="browser_form_controls")v={controls:[{label:"City",type:"select",options:["Tana","Toamasina"]},{label:"Password",type:"password"},{label:"Disabled",disabled:true},{label:"css:input"},{label:"Code"},{label:"Code postal"}]};
+      else if(name==="browser_click"){sends++;v=blocked?{blocked:true,reason:"Blocked"}:{session_id:current};}
+      else if(name==="browser_session_close"){current="";v={closed:true};}
+      else v={session_id:current};
+      result={structuredContent:v};
     }
-    receive({source:parent, data:{jsonrpc:'2.0',id:msg.id,result}});
+    receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});
   }};
-  vm.runInNewContext(html.split('<script>')[1].split('</script>')[0], {
-    window:{parent, addEventListener:(_,fn)=>{receive=fn;}},
-    document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},
-    Option, setTimeout, clearTimeout
-  });
-  await new Promise(resolve=>setImmediate(resolve));
-  fields.sid.value='demo';
-  await fields.controls.onclick();
-  assert.deepEqual(fields.fields.items.map(o=>o.text), ['Sélectionner un champ','City','Code postal']);
-  fields.fields.value='0';
-  fields.fields.onchange();
-  assert.equal(fields.target.value,'City');
-  assert.equal(fields.choices.items[1].value,'Toamasina');
-  assert.equal(calls.length,1);
-  fields.value.value='Tana';
-  await fields.select.onclick();
-  assert.equal(calls[1].name,'browser_select');
-  assert.equal(calls[1].arguments.option,'Tana');
-  fields.shot.src='old';
-  await fields.back.onclick();
-  assert.equal(calls[2].name,'browser_back');
-  assert.equal(fields.shot.src,undefined);
-  assert.equal(fields.value.value,'');
-  assert.equal(fields.choices.items.length,0);
-  await fields['tabs-list'].onclick();
-  assert.equal(calls[3].name,'browser_tabs_list');
-  assert.equal(fields.tabs.value,'tab-a');
-  fields.tabs.value='tab-b';
-  fields.shot.src='previous-tab';
-  fields.target.value='Old field';
-  await fields['tabs-switch'].onclick();
-  assert.equal(calls[4].name,'browser_tab_switch');
-  assert.equal(calls[4].arguments.tab_id,'tab-b');
-  assert.equal(calls[5].name,'browser_tabs_list');
-  assert.equal(fields.shot.src,undefined);
-  assert.equal(fields.target.value,'');
-  fields.target.value='City';
-  fields.sid.oninput();
-  assert.equal(fields.tabs.value,'');
-  assert.equal(fields.target.value,'');
-  await fields.resume.onclick();
-  assert.equal(fields.sid.value,'resumed');
-  assert.equal(calls[6].name,'browser_session_status');
-  assert.equal(calls[7].name,'browser_tabs_list');
-  assert.equal(fields.tabs.value,'tab-a');
+  vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,setTimeout,clearTimeout});
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  await settle();
+  return {fields,calls,requests,settle,setBlocked:v=>{blocked=v;},countClicks:()=>sends,
+    notify:(method,params)=>receive({source:parent,data:{jsonrpc:"2.0",method,params}})};
+}
+
+test("initial attach renders real active tab URL and image automatically, never creates another session",async()=>{
+  const h=await harness({active:true}), f=h.fields;
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.sid.value,"s1");assert.equal(f.url.value,"https://example.org/actual");
+  assert.equal(f.shot.src,"data:image/png;base64,aW1hZ2U=");
+  assert.equal(f.placeholder.style.display,"none");
+  assert.ok(!html.includes('value="https://example.com"'));
+  assert.match(html,/<details id="advanced"><summary>Menu avancé/);
+  await f.fullscreen.onclick();
+  assert.equal(h.requests.at(-1).method,"ui/request-display-mode");
+  assert.equal(h.requests.at(-1).params.mode,"fullscreen");
+});
+
+test("no active session does not invent URL or open browser; explicit navigation opens and refreshes",async()=>{
+  const h=await harness(), f=h.fields;
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status"]);
+  assert.equal(f.url.value,"");assert.equal(f.sid.value,"");assert.equal(f.shot.src,undefined);
+  f.url.value="https://example.org/start";await f.go.onclick();
+  assert.deepEqual(h.calls.slice(-3).map(x=>x.name),["browser_session_create","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.url.value,"https://example.org/start");assert.ok(f.shot.src);
+  f.url.value="https://example.org/next";await f.go.onclick();
+  assert.deepEqual(h.calls.slice(-3).map(x=>x.name),["browser_navigate","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.url.value,"https://example.org/next");
+  f.tabs.value="tab-b";await f.tabs.onchange();
+  assert.equal(f.url.value,"https://example.org/second");
+  assert.deepEqual(h.calls.slice(-3).map(x=>x.name),["browser_tab_switch","browser_tabs_list","browser_screenshot"]);
+  await f.close.onclick();assert.equal(f.sid.value,"");assert.equal(f.shot.src,undefined);
+});
+
+test("advanced controls keep secret fields out; blocked action is never retried",async()=>{
+  const h=await harness({active:true}), f=h.fields;
+  await f.controls.onclick();
+  assert.deepEqual(f.fields.items.map(o=>o.text),["Sélectionner un champ","City","Code postal"]);
+  f.fields.value="0";f.fields.onchange();
+  assert.equal(f.target.value,"City");assert.equal(f.choices.items[1].value,"Toamasina");
+  f.value.value="Tana";await f.select.onclick();
+  const select=h.calls.find(x=>x.name==="browser_select");assert.equal(select.arguments.option,"Tana");
+  f.target.value="Demo";h.setBlocked(true);await f.click.onclick();
+  assert.equal(h.countClicks(),1);assert.equal(f.notice.textContent,"Blocked");
+  assert.ok(f.shot.src);
+});
+
+test("missing host image is reported and no stale screenshot is displayed",async()=>{
+  const h=await harness({active:true,image:false,fullscreen:false}),f=h.fields;
+  assert.equal(f.shot.src,undefined);assert.equal(f.fullscreen.hidden,true);
+  assert.match(f.notice.textContent,/transmis l'image/);
+  h.notify("ui/notifications/teardown",{});assert.equal(f.sid.value,"");assert.equal(f.url.value,"");
 });
