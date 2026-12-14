@@ -30,6 +30,7 @@ from oauth_resource import configured_oauth
 from advanced_navigation import AdvancedNavigation
 from private_workspace import PrivateWorkspace
 from private_worker_bridge import worker_status, worker_execute
+import github_ci_bridge as github_ci
 from memory_profile import low_memory_mode, default_viewport
 
 LOW_MEMORY_MODE = low_memory_mode()
@@ -1687,6 +1688,36 @@ async def worker_execution_status() -> dict[str, Any]:
 async def worker_execute_reviewed_python(source: str, timeout_seconds: int = 10) -> dict[str, Any]:
     """Execute operator-reviewed Python on a separate configured isolated worker. No browser-host execution."""
     return await asyncio.to_thread(worker_execute, source, timeout_seconds)
+
+
+@mcp.tool()
+async def github_ci_status() -> dict[str, Any]:
+    """Report read-only public Nanou CI configuration; no network call."""
+    return github_ci.status()
+
+
+@mcp.tool()
+async def github_ci_runs(branch: str = "feat/github-dev-execution") -> dict[str, Any]:
+    """Read up to ten public workflow runs on an approved Nanou MCP branch."""
+    return await asyncio.to_thread(github_ci.query, "runs", branch=branch)
+
+
+@mcp.tool()
+async def github_ci_run(run_id: int) -> dict[str, Any]:
+    """Read a public Nanou CI run status and canonical GitHub link."""
+    return await asyncio.to_thread(github_ci.query, "run", run_id=run_id)
+
+
+@mcp.tool()
+async def github_ci_jobs(run_id: int) -> dict[str, Any]:
+    """Read bounded public job and step statuses with links to GitHub logs."""
+    return await asyncio.to_thread(github_ci.query, "jobs", run_id=run_id)
+
+
+@mcp.tool()
+async def github_ci_artifacts(run_id: int) -> dict[str, Any]:
+    """List bounded public CI artifact metadata; no archive download."""
+    return await asyncio.to_thread(github_ci.query, "artifacts", run_id=run_id)
 
 
 @mcp.tool()

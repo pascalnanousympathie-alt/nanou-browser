@@ -14,3 +14,6 @@
 ## Remaining gates
 Secure candidate environment, hosted TLS/storage smoke and restore, dedicated reviewed-worker host and security review, actual OAuth refresh, private deploy and connector rescan. Binary transfer, coding/build, document/media, session/checkpoint capabilities remain backlog. 100 tools is a proposed roadmap, not official GPT Work count or parity.
 No merge, production changes, Papi changes, public release or paid upgrades.
+
+## GitHub development extension — PR #15
+Branch feat/github-dev-execution. Baseline 236cca1: private QA 49262414238 (5/5); CodeQL 49262414548 (scan completed, SARIF artifact 16739471378; findings not reviewed); portable QA 49262414386 (Ubuntu x64, ARM64, Windows and source archive passed; macOS cancelled, no steps or available job logs; cause unknown). Exact candidate adds five read-only public CI metadata MCP tools; tests and connector activation remain pending for new HEAD. No general task execution in Actions.

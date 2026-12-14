@@ -111,7 +111,13 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             assert r.status_code == 202
             _, listed = rpc("tools/list")
             names = {t["name"] for t in listed["tools"]}
-            assert len(names) == 45
+            assert len(names) == 50
+            assert {"github_ci_status", "github_ci_runs", "github_ci_run",
+                    "github_ci_jobs", "github_ci_artifacts"} <= names
+            monkeypatch.delenv("NANOU_GITHUB_CI_READ_ENABLED", raising=False)
+            assert call("github_ci_status")["status"] == "disabled"
+            _, ci_disabled = rpc("tools/call", {"name": "github_ci_runs", "arguments": {}})
+            assert "error" in ci_disabled["structuredContent"]
             assert "worker_execute_reviewed_python" in names
             assert {"file_append", "file_replace", "file_read_lines"} <= names
             assert "worker_execution_status" in names

@@ -22,3 +22,6 @@ Keep the existing reviewed-worker HTTPS contract POST /v1/execute separate from 
 - Codespaces: owner starts and stops within free quota; not a persistent application backend.
 
 No release, package publication, deploy, paid resources or live credentials are authorized by this change. Do not claim CI, hosted storage, worker availability or connector parity before exact evidence.
+
+## Read-only MCP CI bridge
+Five candidate tools (50 total): github_ci_status, github_ci_runs, github_ci_run, github_ci_jobs, github_ci_artifacts. Explicit opt-in NANOU_GITHUB_CI_READ_ENABLED=true. Fixed public GitHub repository and two approved MCP branches, GET only, no credentials, redirects, proxy environment, arbitrary URLs, raw logs or artifact downloads. Jobs provide canonical GitHub log links. Public unauthenticated rate limits apply; bounded output and one concurrent request. Unit tests use synthetic MockTransport; live opt-in smoke and connector rescan are separate. Write/dispatch, webhooks, releases, package publication and OIDC remain disabled/unimplemented. 
