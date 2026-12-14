@@ -69,6 +69,9 @@ TOOLS = {
     "file_copy": {"path", "revision", "destination"},
     "file_move": {"path", "revision", "destination"},
     "file_search": {"query"},
+    "file_append": {"path", "revision", "text"},
+    "file_replace": {"path", "revision", "old", "new"},
+    "file_read_lines": {"path", "start_line", "count"},
 }
 
 
@@ -162,10 +165,41 @@ class PrivateWorkspace:
             end = min(offset + 8000, len(value))
             return {**self._meta(path, row), "text": value[offset:end],
                     "next_offset": end if end < len(value) else None}
+        if name == "file_read_lines":
+            lines = text_content(row[2]).splitlines(keepends=True)
+            start, count = args["start_line"], args["count"]
+            if type(start) is not int or type(count) is not int or not 1 <= start <= len(lines)+1 or not 1 <= count <= 200:
+                raise ValueError("Invalid line range.")
+            selected = []
+            size = 0
+            for line in lines[start-1:start-1+count]:
+                if size + len(line) > 8000:
+                    if not selected:
+                        raise ValueError("Line exceeds limit; use character-offset read.")
+                    break
+                selected.append(line)
+                size += len(line)
+            end = start + len(selected)
+            return {**self._meta(path, row), "text": "".join(selected),
+                    "line_count": len(lines), "next_line": end if end <= len(lines) else None}
         if not isinstance(args["revision"], str) or args["revision"] != row[0]:
             raise ValueError("File changed; reopen and review its revision.")
-        if name == "file_write":
-            data = _encode(path, args["text"])
+        if name in {"file_write", "file_append", "file_replace"}:
+            if name == "file_write":
+                value = args["text"]
+            elif name == "file_append":
+                addition = args["text"]
+                _encode(path, addition)
+                value = text_content(row[2]) + addition
+            else:
+                old, new = args["old"], args["new"]
+                _encode(path, old)
+                _encode(path, new)
+                value = text_content(row[2])
+                if not old or value.count(old) != 1:
+                    raise ValueError("Exact unique match required.")
+                value = value.replace(old, new, 1)
+            data = _encode(path, value)
             self._capacity(len(data) - len(row[2]), 0)
             new = self._record(data)
             self._files[path] = new

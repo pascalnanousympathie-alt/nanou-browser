@@ -110,7 +110,8 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             assert r.status_code == 202
             _, listed = rpc("tools/list")
             names = {t["name"] for t in listed["tools"]}
-            assert len(names) == 41
+            assert len(names) == 44
+            assert {"file_append", "file_replace", "file_read_lines"} <= names
             assert "worker_execution_status" in names
             monkeypatch.delenv("NANOU_PRIVATE_WORKER_ENABLED", raising=False)
             assert call("worker_execution_status") == {"status": "disabled", "execution_available": False}
@@ -157,6 +158,10 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             _, stale = rpc("tools/call", {"name": "file_write", "arguments":
                            {"path": "notes/demo.md", "revision": first["revision"], "text": "denied"}})
             assert "error" in stale["structuredContent"]
+            appended = call("file_append", path="notes/demo.md", revision=changed["revision"], text="\nExtra line")
+            edited = call("file_replace", path="notes/demo.md", revision=appended["revision"], old="Extra line", new="Updated")
+            line = call("file_read_lines", path="notes/demo.md", start_line=2, count=1)
+            assert line["text"] == "Updated" and line["revision"] == edited["revision"]
             # Existing session id cannot circumvent token revocation.
             monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "false")
             assert c.post("/mcp", headers=headers, json={}).status_code == 401

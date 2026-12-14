@@ -91,3 +91,19 @@ def test_concurrent_revision_checks(workspace):
         results = list(pool.map(change, range(8)))
     assert sum("revision" in row for row in results) == 1
     assert call(workspace, "file_read", path="race.txt", offset=0)["text"].startswith("version-")
+
+
+def test_revision_edits_and_lines(workspace):
+    first = call(workspace, "file_create", path="src/app.py", text="first\nsecond\n")
+    appended = call(workspace, "file_append", path="src/app.py", revision=first["revision"], text="third\n")
+    assert appended["revision"] != first["revision"]
+    assert "error" in call(workspace, "file_append", path="src/app.py", revision=first["revision"], text="stale")
+    changed = call(workspace, "file_replace", path="src/app.py", revision=appended["revision"], old="second", new="updated")
+    assert "error" in call(workspace, "file_replace", path="src/app.py", revision=changed["revision"], old="", new="x")
+    assert "error" in call(workspace, "file_replace", path="src/app.py", revision=changed["revision"], old="t", new="x")
+    assert "error" in call(workspace, "file_append", path="src/app.py", revision=changed["revision"], text="x"*module.MAX_FILE)
+    part = call(workspace, "file_read_lines", path="src/app.py", start_line=2, count=1)
+    assert part["text"] == "updated\n" and part["next_line"] == 3 and part["line_count"] == 3
+    assert call(workspace, "file_read_lines", path="src/app.py", start_line=3, count=200)["next_line"] is None
+    assert "error" in call(workspace, "file_read_lines", path="src/app.py", start_line=True, count=1)
+    assert call(workspace, "file_info", path="src/app.py") == changed

@@ -37,6 +37,9 @@ def test_postgres_encrypted_workspace_reopen_and_concurrency():
     assert sum("revision" in item for item in changes) == 1
     latest = invoke("file_info", path="notes/demo.md")
     assert latest["revision"] != first["revision"]
+    appended = invoke("file_append", path="notes/demo.md", revision=latest["revision"], text="\nTail")
+    latest = invoke("file_replace", path="notes/demo.md", revision=appended["revision"], old="Tail", new="Persisted")
+    assert invoke("file_read_lines", path="notes/demo.md", start_line=2, count=1)["text"] == "Persisted"
     with psycopg.connect(dsn) as connection:
         blob = connection.execute("SELECT sealed FROM nanou_private_workspace.snapshot WHERE id=1").fetchone()[0]
         assert b"notes/demo.md" not in blob and b"Synthetic durable evidence" not in blob

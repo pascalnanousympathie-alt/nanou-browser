@@ -1698,6 +1698,24 @@ async def file_move(path: str, revision: str, destination: str) -> dict[str, Any
 
 
 @mcp.tool()
+async def file_append(path: str, revision: str, text: str) -> dict[str, Any]:
+    """Append generated text using the current exact revision."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_append", {"path": path, "revision": revision, "text": text})
+
+
+@mcp.tool()
+async def file_replace(path: str, revision: str, old: str, new: str) -> dict[str, Any]:
+    """Replace exactly one literal match in a revision-checked generated file."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_replace", {"path": path, "revision": revision, "old": old, "new": new})
+
+
+@mcp.tool()
+async def file_read_lines(path: str, start_line: int = 1, count: int = 100) -> dict[str, Any]:
+    """Read bounded lines with a continuation line number."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_read_lines", {"path": path, "start_line": start_line, "count": count})
+
+
+@mcp.tool()
 async def file_search(query: str) -> dict[str, Any]:
     """Search generated text files literally; returns bounded matching lines."""
     return await asyncio.to_thread(private_workspace.invoke, "file_search", {"query": query})

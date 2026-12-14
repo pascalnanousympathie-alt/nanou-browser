@@ -25,7 +25,7 @@ ROLE = "nanou_workspace_runtime"
 TABLE = "nanou_private_workspace.snapshot"
 AAD = b"nanou-private-workspace:snapshot:v1"
 MAX_SEALED = 1024 * 1024
-WRITE_TOOLS = frozenset({"file_create", "file_write", "file_copy", "file_move"})
+WRITE_TOOLS = frozenset({"file_create", "file_write", "file_copy", "file_move", "file_append", "file_replace"})
 
 
 def parse_key(value):
