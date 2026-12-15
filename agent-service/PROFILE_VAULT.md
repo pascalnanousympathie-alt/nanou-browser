@@ -41,3 +41,6 @@ not independent egress enforcement, DNS pinning or a response-size
 guarantee. Some websites may not work with this conservative policy.
 The feature remains disabled pending those gates, resource and website
 compatibility tests, verified hosting and owner consent.
+
+## Hosted staging evidence (2026-12-15)
+The dedicated Neon Free development database and migration now exist, with the restricted runtime role deliberately NOLOGIN and a single empty snapshot. Existing workspace runtime cannot connect to the profile database or use the schema. External endpoint certificate and hostname validation negotiated TLS 1.3. The owner-only synthetic transaction verified backup copy/restore, length constraint rejection and rollback to the empty slot. This is not authenticated runtime verify-full, AES-GCM restore across restarts, or an owner-consent test. No real state or runtime key has been provisioned. Keep profiles OFF; see PR #15 comment 7738322581.

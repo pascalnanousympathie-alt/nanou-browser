@@ -57,8 +57,9 @@ jobs:
           path: dist/
           retention-days: 3
           if-no-files-found: error
+  # Linux packaging is independent of hosted macOS runner availability.
   worker-package:
-    needs: portability
+    needs: source-package
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -81,3 +82,24 @@ jobs:
           path: worker-dist/
           retention-days: 1
           if-no-files-found: error
+  portable-release-gate:
+    if: ${{ always() }}
+    needs: [portability, source-package, worker-package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every portable validation result
+        shell: bash
+        env:
+          PORTABILITY_RESULT: ${{ needs.portability.result }}
+          SOURCE_RESULT: ${{ needs.source-package.result }}
+          WORKER_RESULT: ${{ needs.worker-package.result }}
+        run: |
+          set -euo pipefail
+          for result in "$PORTABILITY_RESULT" "$SOURCE_RESULT" "$WORKER_RESULT"; do
+            if [ "$result" != success ]; then
+              printf 'Portable validation gate not satisfied: %s\n' "$result"
+              exit 1
+            fi
+          done
+          printf 'All portable validation gates passed.\n'
