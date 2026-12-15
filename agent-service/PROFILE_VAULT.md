@@ -28,3 +28,16 @@ profile has been provisioned.
 
 ## Dedicated PostgreSQL profile candidate
 One encrypted, revision-guarded slot for a fixed owner and exact HTTPS origin, in separate database `nanou_browser_private_profiles` with runtime `nanou_profile_runtime`. Runtime has SELECT and UPDATE(sealed) only, verified TLS, independent AES-256 key. Explicit owner-key REST routes `/api/profile`, `/api/profile/save`, `/api/profile/restore`, `/api/profile/revoke`; the opaque MCP and OAuth tokens do not authorize them. State is captured in memory, validated by existing exact-origin policy and never returned by these routes. Restore refuses to replace an existing context and loads the origin root into a new context with routed cross-origin request rejection and WebSocket blocking. Browser interception is defense-in-depth, not a network sandbox; cross-origin redirect/subresource and egress-policy review remain rollout gates. Profile TTL maximum seven days; revocation removes the stored snapshot, not website sessions or already-open contexts. No arbitrary URL/tab restore, multi-origin SSO, auto-save/restore or live profile activation. Separate TLS/role/secret and explicit owner consent required; feature defaults OFF. Synthetic PostgreSQL and Chromium tests run in CI; no real cookies or existing workspace data touched.
+
+## Candidate redirect defense in depth
+Restored contexts now fetch each admitted request once with a bounded
+timeout, no redirect following and no retry; abort all 3xx responses.
+The exact HTTPS origin and public-host validation still run before the
+fetch. This intentionally rejects even same-origin redirects and 304.
+Network errors are not replayed, and response buffers are disposed.
+A separate real Chromium regression uses only synthetic loopback HTTP
+fixtures; it does not weaken production public-HTTPS checks. This is
+not independent egress enforcement, DNS pinning or a response-size
+guarantee. Some websites may not work with this conservative policy.
+The feature remains disabled pending those gates, resource and website
+compatibility tests, verified hosting and owner consent.

@@ -31,6 +31,7 @@ from oauth_resource import configured_oauth
 from advanced_navigation import AdvancedNavigation
 from private_workspace import PrivateWorkspace
 from private_profile_store import PostgresProfileStore
+from profile_redirect_guard import fulfill_without_redirects
 from profile_vault import _serialize_state, _origin
 from private_worker_bridge import worker_status, worker_execute
 import github_ci_bridge as github_ci
@@ -296,15 +297,18 @@ class BrowserPool:
             oldest = min(self._sessions.values(), key=lambda item: item.last_used_at)
             await self.close(oldest.session_id)
 
+    async def _profile_fetch_once(self, route: Any) -> None:
+        await fulfill_without_redirects(route)
+
     async def _profile_route(self, route: Any, origin: str) -> None:
         try:
-            allowed = _page_https_origin(route.request.url) == origin
+            if _page_https_origin(route.request.url) != origin:
+                raise ValueError("Profile origin mismatch.")
+            await _assert_public_url(route.request.url)
         except ValueError:
-            allowed = False
-        if not allowed:
             await route.abort("blockedbyclient")
             return
-        await self._guard_route(route)
+        await self._profile_fetch_once(route)
 
     async def create(self, url: str, *, profile_state: dict | None = None,
                      profile_origin: str | None = None) -> BrowserSession:

@@ -72,6 +72,7 @@ jobs:
           # MCP StreamableHTTPSessionManager is single-use per process.
           python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_private_mcp_chromium.py
           python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_oauth_mcp_chromium.py
+          python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_profile_redirect_chromium.py
       - name: Real responsive MCP panel and handshake recovery
         env:
           PANEL_SCREENSHOTS: ${{ runner.temp }}/nanou-panel

@@ -44,6 +44,11 @@ class FixturePool(server.BrowserPool):
     async def _guard_route(self, route):
         await super()._guard_route(FixtureContinuation(route))
 
+    async def _profile_fetch_once(self, route):
+        # Only substitute the network fetch boundary. The production exact
+        # origin and public-host checks remain in the restored-context path.
+        await FixtureContinuation(route).continue_()
+
 
 def parse(response):
     assert response.status_code == 200, response.status_code
