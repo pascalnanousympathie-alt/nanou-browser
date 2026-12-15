@@ -6,19 +6,21 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Arial,sans-serif}
 main{width:100%;min-width:0;padding:8px}.bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:7px 0}.brand{font-weight:700;white-space:nowrap}.brand b{color:var(--accent)}.spacer{flex:1}.muted{font-size:12px;color:var(--muted)}.status{font-size:12px;color:var(--accent)}.tabs{display:flex;gap:6px;align-items:center;padding:6px 0}.tabs select{flex:1;min-width:0}
 input,select{min-width:0;background:#181818;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit}button{background:#303030;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}button.primary{background:var(--accent);color:#161616;border-color:transparent}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#url{flex:1;min-width:100px;width:100%}.viewport{background:#ececec;color:#252525;border:1px solid var(--line);border-radius:10px;min-height:240px;height:clamp(240px,62vh,760px);display:flex;align-items:center;justify-content:center;overflow:auto;position:relative}.viewport img{display:none;width:100%;height:100%;object-fit:contain}.empty{max-width:340px;text-align:center;padding:24px;font-size:14px}.empty strong{display:block;font-size:18px;margin-bottom:6px}.footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}
+#url{flex:1;min-width:100px;width:100%}.viewport{background:#ececec;color:#252525;border:1px solid var(--line);border-radius:10px;min-height:240px;height:clamp(240px,62vh,760px);display:flex;align-items:center;justify-content:center;overflow:auto;position:relative}.viewport img{display:none;flex:none;width:100%;height:100%;object-fit:contain}.empty{max-width:340px;text-align:center;padding:24px;font-size:14px}.empty strong{display:block;font-size:18px;margin-bottom:6px}.footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}
 details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;color:var(--muted);font-weight:600}.advanced{display:grid;gap:9px;padding:10px 0}.field{display:grid;gap:4px;min-width:0}.field>span{font-size:12px;color:var(--muted)}.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow-y:auto;font:12px/1.4 ui-monospace,monospace;color:var(--muted);margin:0}#notice{font-size:12px;min-height:18px;color:var(--muted);overflow-wrap:anywhere}small{color:var(--muted)}
 @media(max-width:520px){main{padding:6px}.bar{gap:5px}.brand{font-size:13px}.viewport{height:clamp(230px,55vh,620px)}button{padding:7px 8px;font-size:12px}}
 </style></head><body><main>
 <header class="bar"><div class="brand"><b>N</b> Nanou Browser</div><div class="spacer"></div><span id="status" class="status" role="status">Connexion au chat...</span><button id="reconnect" hidden>Reconnecter le panneau</button><button id="fullscreen" hidden title="Agrandir">Agrandir</button></header>
 <div class="tabs"><select id="tabs" aria-label="Onglets"><option value="">Aucun onglet</option></select><button id="tabs-open" title="Nouvel onglet">+</button><button id="tabs-close" title="Fermer l'onglet">Fermer</button></div>
 <div class="bar"><button id="back" title="Page précédente" aria-label="Page précédente">&#8592;</button><button id="reload" title="Actualiser (GET)" aria-label="Actualiser">&#8635;</button><input id="url" type="url" placeholder="Saisir une adresse HTTPS" aria-label="Adresse du navigateur" autocomplete="off" spellcheck="false"><button id="go" class="primary">Aller</button><button id="resume">Reprendre</button></div>
-<section class="viewport" aria-label="Écran du navigateur"><div id="placeholder" class="empty"><strong>Aucune image</strong>La page s'affiche automatiquement après ouverture ou reprise d'une session.</div><img id="shot" alt="Vue du navigateur Chromium"></section>
-<div class="footer"><span id="session-state" class="muted">Session non vérifiée</span><div class="spacer"></div><button id="scroll-up" title="Défiler vers le haut">&#8593;</button><button id="scroll-down" title="Défiler vers le bas">&#8595;</button><button id="screenshot">Rafraîchir la vue</button></div>
+<section id="viewport" class="viewport" aria-label="Écran du navigateur"><div id="placeholder" class="empty"><strong>Aucune image</strong>La page s'affiche automatiquement après ouverture ou reprise d'une session.</div><img id="shot" alt="Vue du navigateur Chromium"></section>
+<div class="footer"><span id="session-state" class="muted">Session non vérifiée</span><div class="spacer"></div><button id="scroll-up" title="Défiler vers le haut">&#8593;</button><button id="scroll-down" title="Défiler vers le bas">&#8595;</button><button id="screenshot">Rafraîchir la vue</button><label class="muted" for="image-zoom">Zoom de la capture</label><select id="image-zoom" aria-label="Zoom de la capture"><option value="100" selected>100 %</option><option value="150">150 %</option><option value="200">200 %</option></select></div>
 <div id="notice" role="status" aria-live="polite"></div>
 <p id="capability-state" class="muted" role="status" hidden></p>
 <details id="advanced"><summary>Menu avancé</summary><div class="advanced">
 <div class="actions"><button id="open">Nouvelle session</button><button id="close">Fermer la session</button><button id="tabs-list">Actualiser les onglets</button><button id="tabs-switch">Choisir l'onglet</button><button id="snapshot">Inspecter</button><button id="controls">Champs du formulaire</button></div>
+<label class="field"><span>Rechercher dans le texte visible (texte public uniquement)</span><input id="find-query" maxlength="200" autocomplete="off"></label><div class="actions"><button id="find-text">Compter les occurrences</button></div>
+<label class="field"><span>Dimensions de la page (pas le zoom de la capture)</span><select id="viewport-size"><option value="">Choisir un format</option><option value="390x780">Mobile · 390 × 780</option><option value="768x1024">Tablette · 768 × 1024</option><option value="1280x800">Bureau · 1280 × 800</option></select></label><div class="actions"><button id="viewport-apply">Appliquer le format</button></div>
 <label class="field"><span>ID de session (diagnostic)</span><input id="sid" autocomplete="off" spellcheck="false" placeholder="ID d'une session existante"></label>
 <label class="field"><span>Champ détecté</span><select id="fields"><option value="">Sélectionner un champ</option></select></label>
 <label class="field"><span>Élément visible ou sélecteur CSS</span><input id="target" autocomplete="off"></label>
@@ -45,7 +47,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     $("reconnect").disabled=ready||ended||connecting||busy;
   }
   function updateTabsAvailability(){
-    for(const id of ["tabs","tabs-open","tabs-switch","tabs-close"])$(id).disabled=busy||ended||tabsUnavailable;
+    for(const id of ["tabs","tabs-open","tabs-switch","tabs-close","find-text","find-query","viewport-size","viewport-apply"])$(id).disabled=busy||ended||tabsUnavailable;
     $("capability-state").hidden=!tabsUnavailable||ended;
     $("capability-state").textContent=tabsUnavailable?"Mode compatible : onglets avancés non disponibles dans ce chat. Actualisez le connecteur, puis réessayez les onglets dans le menu avancé.":"";
   }
@@ -55,6 +57,14 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     $("fields").replaceChildren(new Option("Sélectionner un champ",""));
     $("choices").replaceChildren();
     $("value").value=$("target").value="";
+  }
+  function applyImageZoom(){
+    if(ended)return;
+    const choice=$("image-zoom").value;
+    const zoom=["100","150","200"].includes(choice)?choice:"100";
+    $("shot").style.width=zoom+"%";$("shot").style.height=zoom+"%";
+    $("viewport").style.alignItems=zoom==="100"?"center":"flex-start";
+    $("viewport").style.justifyContent=zoom==="100"?"center":"flex-start";
   }
   function clearImage(){
     $("shot").removeAttribute("src");
@@ -202,7 +212,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
       throw new Error("Le chat n'a pas transmis l'image. Utilisez Rafraîchir la vue.");
     }
     $("shot").src="data:image/png;base64,"+img.data;
-    $("shot").style.display="block";$("placeholder").style.display="none";
+    $("shot").style.display="block";$("placeholder").style.display="none";applyImageZoom();
   }
   async function refreshBasicView(session_id){
     const data=await callTool("browser_session_status",{session_id});
@@ -363,6 +373,26 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   $("check").onclick=()=>action(()=>change("browser_check",{target:needTarget(),checked:true}));
   $("uncheck").onclick=()=>action(()=>change("browser_check",{target:needTarget(),checked:false}));
   for(const dir of ["up","down"])$("scroll-"+dir).onclick=()=>action(()=>change("browser_scroll",{direction:dir,pixels:600}));
+  $("image-zoom").onchange=applyImageZoom;
+  $("find-text").onclick=()=>action(async()=>{
+    const id=needSid();
+    if(tabsUnavailable)throw new BridgeFailure("unavailable","Recherche avancée non disponible.");
+    const query=$("find-query").value.trim();
+    if(!query||query.length>200)throw new Error("Saisir de 1 à 200 caractères.");
+    const data=await callTool("browser_find_text",{session_id:id,query});
+    if(ended||sid()!==id)return;
+    if(data?.session_id!==id||!Number.isInteger(data.matches)||data.matches<0||!Number.isInteger(data.scanned_characters)||data.scanned_characters<0||typeof data.truncated!=="boolean")
+      throw new BridgeFailure("unknown","Résultat de recherche non confirmé.");
+    result({matches:data.matches,scanned_characters:data.scanned_characters,truncated:data.truncated});
+    notice(data.matches+" occurrence(s)"+(data.truncated?" · recherche partielle":""));
+  });
+  $("viewport-apply").onclick=()=>action(async()=>{
+    if(tabsUnavailable)throw new BridgeFailure("unavailable","Format avancé non disponible.");
+    const choice=$("viewport-size").value;
+    if(!["390x780","768x1024","1280x800"].includes(choice))throw new Error("Choisir un format.");
+    const [width,height]=choice.split("x").map(Number);
+    await change("browser_resize_viewport",{width,height});
+  });
   $("screenshot").onclick=()=>action(()=>refreshView(needSid()));
   $("close").onclick=()=>action(async()=>{
     const id=needSid();let r;

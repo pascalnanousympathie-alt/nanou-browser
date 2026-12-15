@@ -47,6 +47,8 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
       else if(name==="browser_navigate"){url=a.url;v={session_id:current,url};}
       else if(name==="browser_tab_switch"){selected=a.tab_id;v={session_id:current};}
       else if(name==="browser_form_controls")v={controls:[{label:"City",type:"select",options:["Tana","Toamasina"]},{label:"Password",type:"password"},{label:"Disabled",disabled:true},{label:"css:input"},{label:"Code"},{label:"Code postal"}]};
+      else if(name==="browser_find_text")v={session_id:current,matches:3,scanned_characters:120,truncated:false};
+      else if(name==="browser_resize_viewport")v={session_id:current,width:a.width,height:a.height};
       else if(name==="browser_click"){sends++;v=blocked?{blocked:true,reason:"Blocked"}:{session_id:current};}
       else if(name==="browser_session_close"){current="";v={closed:true};}
       else v={session_id:current};
@@ -223,4 +225,40 @@ test("tab authorization denial and missing screenshot never select compatibility
   h2.fail("browser_screenshot",{code:-32601});
   await h2.fields.screenshot.onclick();
   assert.equal(h2.fields["capability-state"].hidden,true);assert.equal(h2.fields.shot.src,undefined);
+});
+
+test("capture zoom stays local and survives a refresh without extra MCP calls",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  const n=h.calls.length;
+  f["image-zoom"].value="200";f["image-zoom"].onchange();
+  assert.equal(f.shot.style.width,"200%");assert.equal(f.viewport.style.justifyContent,"flex-start");
+  assert.equal(h.calls.length,n);
+  await f.screenshot.onclick();assert.equal(f.shot.style.height,"200%");
+  f["image-zoom"].value="invalid";f["image-zoom"].onchange();
+  assert.equal(f.shot.style.width,"100%");assert.equal(f.viewport.style.justifyContent,"center");
+});
+
+test("literal search and bounded viewport presets call existing tools",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  f["find-query"].value="demo";await f["find-text"].onclick();
+  assert.equal(h.calls.at(-1).name,"browser_find_text");
+  assert.equal(h.calls.at(-1).arguments.query,"demo");
+  assert.equal(f.notice.textContent,"3 occurrence(s)");
+  assert.equal(JSON.parse(f.result.textContent).matches,3);
+  const n=h.calls.length;
+  f["viewport-size"].value="390x780";await f["viewport-apply"].onclick();
+  assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_resize_viewport","browser_tabs_list","browser_screenshot"]);
+  assert.equal(h.calls[n].arguments.width,390);assert.equal(h.calls[n].arguments.height,780);
+  const n2=h.calls.length;
+  f["viewport-size"].value="99999x99999";await f["viewport-apply"].onclick();
+  assert.equal(h.calls.length,n2);
+});
+
+test("advanced search and viewport remain unavailable in partial host mode",async()=>{
+  const h=await harness({active:true,initialTabsFault:{code:-32601}}),f=h.fields;
+  assert.equal(f["find-text"].disabled,true);assert.equal(f["viewport-apply"].disabled,true);
+  const n=h.calls.length;
+  f["find-query"].value="demo";await f["find-text"].onclick();
+  f["viewport-size"].value="390x780";await f["viewport-apply"].onclick();
+  assert.equal(h.calls.length,n);
 });
