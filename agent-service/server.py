@@ -1801,9 +1801,9 @@ async def browser_resize_viewport(session_id: str, width: int, height: int) -> d
 
 
 @mcp.tool()
-async def worker_execution_status() -> dict[str, Any]:
-    """Report private worker readiness without executing code or exposing configuration."""
-    return worker_status()
+async def worker_execution_status(probe: bool = False) -> dict[str, Any]:
+    """Report configuration; opt-in probe checks authenticated gateway only, never code execution."""
+    return await asyncio.to_thread(worker_status, probe)
 
 
 @mcp.tool()

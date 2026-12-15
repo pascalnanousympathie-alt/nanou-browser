@@ -67,3 +67,17 @@ This is a reviewed-code execution candidate, not unrestricted or hostile-code
 sandboxing. A dedicated host, TLS and network validation, revocation, independent
 security review and actual deployed MCP end-to-end test remain rollout gates.
 GitHub Actions runs fixed checked-in synthetic code only, never customer tasks.
+
+## Explicit gateway reachability check
+
+The existing `worker_execution_status` MCP tool has an optional
+`probe: true` argument. Without it, status remains a local configuration
+check and performs no network request. The opt-in probe uses authenticated
+GET /v1/status on the fixed, operator-configured HTTPS origin, with certificate
+validation, no redirects or ambient proxies, bounded response and timeouts,
+and no submitted source. The gateway returns a fixed protocol marker only
+after authentication, rejects ambiguous headers and request bodies, and
+never invokes the Docker runner. A gateway-authenticated result does not
+certify Docker availability, isolation, or reviewed-code execution; those
+remain separate real-host acceptance gates. No automatic polling or retry
+is introduced.
