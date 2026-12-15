@@ -1909,6 +1909,30 @@ async def file_search(query: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+async def file_text_stats(path: str) -> dict[str, Any]:
+    """Count characters, whitespace-delimited words, lines and blank lines in a generated text file."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_text_stats", {"path": path})
+
+
+@mcp.tool()
+async def file_diff(path: str, other_path: str) -> dict[str, Any]:
+    """Compare two generated text files, returning their revisions and a bounded unified diff. No writes."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_diff", {"path": path, "other_path": other_path})
+
+
+@mcp.tool()
+async def file_csv_profile(path: str, delimiter: str = ",") -> dict[str, Any]:
+    """Count rows, columns, cells and empty cells in a generated CSV. Never evaluate spreadsheet formulas."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_csv_profile", {"path": path, "delimiter": delimiter})
+
+
+@mcp.tool()
+async def file_json_profile(path: str) -> dict[str, Any]:
+    """Validate a generated JSON document and count value types and nesting without returning its values."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_json_profile", {"path": path})
+
+
+@mcp.tool()
 async def browser_credential_status() -> dict[str, Any]:
     """List saved login credential IDs and HTTPS origins only; never returns usernames or secret values."""
     return {"credentials": list_browser_credentials()}

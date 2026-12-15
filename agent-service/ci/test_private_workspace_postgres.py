@@ -41,7 +41,12 @@ def test_postgres_encrypted_workspace_reopen_and_concurrency():
     latest = invoke("file_replace", path="notes/demo.md", revision=appended["revision"], old="Tail", new="Persisted")
     assert invoke("file_read_lines", path="notes/demo.md", start_line=2, count=1)["text"] == "Persisted"
     with psycopg.connect(dsn) as connection:
+        before_analysis = connection.execute("SELECT sealed FROM nanou_private_workspace.snapshot WHERE id=1").fetchone()[0]
+    assert invoke("file_text_stats", path="notes/demo.md")["lines"] == 2
+    assert invoke("file_diff", path="notes/demo.md", other_path="notes/demo.md")["identical"]
+    with psycopg.connect(dsn) as connection:
         blob = connection.execute("SELECT sealed FROM nanou_private_workspace.snapshot WHERE id=1").fetchone()[0]
+        assert blob == before_analysis
         assert b"notes/demo.md" not in blob and b"Synthetic durable evidence" not in blob
         assert reopen(blob, KEY)._operate("file_info", {"path":"notes/demo.md"}) == latest
         with pytest.raises(InvalidTag):

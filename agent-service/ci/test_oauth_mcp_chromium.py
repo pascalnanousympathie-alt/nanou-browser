@@ -94,7 +94,8 @@ def test_oauth_token_renewal_preserves_live_context(monkeypatch):
             assert cfg.owner_sub not in metadata.text and cfg.client_id not in metadata.text
             first = handshake()
             _, tools = rpc("tools/list")
-            assert len(tools["tools"]) == 50
+            assert len(tools["tools"]) == 54
+            assert {"file_text_stats", "file_diff", "file_csv_profile", "file_json_profile"} <= {t["name"] for t in tools["tools"]}
             for changed in (
                 {"aud": "https://another.example.org/mcp"},
                 {"sub": "different-owner"},

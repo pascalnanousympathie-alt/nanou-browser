@@ -32,3 +32,5 @@ Verify repo, branch, exact HEAD and git status. Never edit Android for MCP tasks
 17. Hosted profile staging now exists with NOLOGIN and an empty snapshot. Do not activate before secure provisioning and network/consent gates. See PR comment 7738322581 for exact hosted checks and their limits; transaction rollback is not a durable backup/restore test.
 
 18. Browser panel additions: keep capture zoom local, distinguish it from actual viewport size, expose existing bounded text-search and viewport methods only through explicit actions. Partial-host fallback must not claim tool activation. Preserve no write replay and existing auth gates. Consolidate final acceptance after implementation; automatic CI stays enabled.
+
+19. Generated-file analysis: verify the four new MCP definitions without changing existing signatures; default-disabled behavior and path restrictions must hold. Validate bounded diff and parser limits, duplicate JSON rejection, no formula execution and unchanged encrypted snapshot on reads. No binary or host filesystem expansion. Distinguish source inventory from installed tools; consolidate final acceptance.

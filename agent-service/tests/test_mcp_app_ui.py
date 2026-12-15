@@ -246,7 +246,8 @@ PREVIEW_REQUIRED = {
 def test_existing_preview_tool_contract():
     async def verify():
         tools = {t.name: t for t in await server.mcp.list_tools()}
-        assert len(tools) == 50
+        assert len(tools) == 54
+        assert {"file_text_stats", "file_diff", "file_csv_profile", "file_json_profile"} <= set(tools)
         assert set(PREVIEW_PARAMETERS) <= set(tools)
         for name, parameters in PREVIEW_PARAMETERS.items():
             schema = tools[name].model_dump(by_alias=True)["inputSchema"]

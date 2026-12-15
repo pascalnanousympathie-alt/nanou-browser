@@ -59,3 +59,17 @@ role and concurrency tests, not as proof of hosted TLS or long-term backup.
 Hosted database provisioning, key custody, restoration drills, actual
 private deployment and connector validation remain separate gates. No new
 cloud resource or live credential has been created by this commit.
+
+## Generated-file analysis (development candidate)
+Four read-only MCP tools: file_text_stats, file_diff, file_csv_profile,
+file_json_profile. All use the existing owner-only opt-in logical text
+workspace, path rules, byte limits and optional encrypted storage. Diff
+compares two current revision IDs and returns at most 8000 characters
+across 512 lines per input. CSV profiles at most 512 records and 128
+columns with explicit comma/semicolon/tab delimiter; counts include the
+first record and do not infer headers or evaluate formulas. JSON reports
+value-type counts and depth (max 64), rejects duplicate keys and non-finite
+numbers, never returns document values. No binary import, host files,
+external URLs, deletion, shell or new permissions. Candidate inventory 54
+source definitions; installed ChatGPT inventory and hosted availability
+remain separate. Final integration qualification pending.
