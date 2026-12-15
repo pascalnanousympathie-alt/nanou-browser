@@ -273,6 +273,19 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch, tmp_path):
             assert call("file_csv_profile", path="report.csv")["empty_cells"] == 1
             call("file_create", path="report.json", text='{"ok":true,"values":[1,null]}')
             assert call("file_json_profile", path="report.json")["types"]["boolean"] == 1
+            # Deliberately close only our own synthetic Chromium instance while
+            # its handle still occupies the low-memory registry. A fresh create
+            # must recover capacity without replaying any action or old state.
+            lost = call("browser_session_create", url=ORIGIN+"/")["session_id"]
+            server.credential_approvals.approve(lost, "DEMO")
+            c.portal.call(pool._browser.close)
+            assert lost in pool._sessions
+            recovered = call("browser_session_create", url=ORIGIN+"/")["session_id"]
+            assert recovered != lost and lost not in pool._sessions
+            assert call("browser_session_status", session_id=lost)["status"] == "no_active_session"
+            assert not server.credential_approvals.consume(lost, "DEMO")
+            assert "Nanou private QA" in call("browser_snapshot", session_id=recovered)["text"]
+            assert call("browser_session_close", session_id=recovered)["closed"]
             # Existing session id cannot circumvent token revocation.
             monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "false")
             assert c.post("/mcp", headers=headers, json={}).status_code == 401

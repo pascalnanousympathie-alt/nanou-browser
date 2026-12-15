@@ -35,7 +35,7 @@ from profile_redirect_guard import fulfill_without_redirects
 from profile_vault import _serialize_state, _origin
 from private_worker_bridge import worker_status, worker_execute
 import github_ci_bridge as github_ci
-from memory_profile import low_memory_mode, default_viewport
+from memory_profile import low_memory_mode, default_viewport, discard_disconnected_sessions
 
 LOW_MEMORY_MODE = low_memory_mode()
 
@@ -237,9 +237,7 @@ class BrowserPool:
         async with self._browser_lock:
             if self._browser is not None and self._browser.is_connected():
                 return self._browser
-            if self._browser is not None:
-                # A disconnected browser invalidates every context/session ID.
-                self._sessions.clear()
+            discard_disconnected_sessions(self._browser, self._sessions, credential_approvals.revoke_session)
             if self._playwright is not None:
                 try:
                     await self._playwright.stop()
@@ -277,6 +275,8 @@ class BrowserPool:
         await route.continue_()
 
     async def _expire_idle_sessions(self) -> None:
+        # A dead Chromium handle must not consume the low-memory session slot.
+        discard_disconnected_sessions(self._browser, self._sessions, credential_approvals.revoke_session)
         now = time.time()
         expired = [
             key for key, value in self._sessions.items()
@@ -414,6 +414,7 @@ class BrowserPool:
                 self._sessions.pop(session_id, None)
 
     def get(self, session_id: str) -> BrowserSession:
+        discard_disconnected_sessions(self._browser, self._sessions, credential_approvals.revoke_session)
         session = self._sessions.get(session_id)
         now = time.time()
         if session is None or now - session.last_used_at > SESSION_TTL_SECONDS:

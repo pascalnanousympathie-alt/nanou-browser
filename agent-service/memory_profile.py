@@ -35,3 +35,19 @@ def low_memory_mode(environ=None, limit_bytes=None):
 
 def default_viewport(low):
     return {"width": 1024, "height": 768} if low else {"width": 1365, "height": 900}
+
+
+def discard_disconnected_sessions(browser, sessions, revoke_session):
+    """Forget dead handles and pending approvals; never close an attached browser.
+
+    A missing browser reference alone is not evidence of a disconnect. No
+    session is restored or recreated here. The caller may admit a new context
+    through its ordinary creation and capacity checks.
+    """
+    if browser is None or browser.is_connected():
+        return 0
+    stale = tuple(sessions)
+    sessions.clear()
+    for session_id in stale:
+        revoke_session(session_id)
+    return len(stale)

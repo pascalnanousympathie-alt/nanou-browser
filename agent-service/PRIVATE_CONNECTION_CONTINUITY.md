@@ -149,3 +149,14 @@ After the bounded attempt, use the existing manual panel reconnect control.
 401/403 still require authorization; no credential is refreshed by this
 panel and no browser write is repeated. No keepalive, host policy bypass,
 or live deployment. This is separate from OAuth refresh and Opera CDP.
+
+## Confirmed browser disconnect recovery
+Before checking idle expiry, low-memory capacity or explicit session IDs,
+discard handles only if the existing Playwright browser reports disconnected.
+Revoke pending one-use approvals for those lost IDs. The normal creation
+path can then launch a fresh browser/context; no automatic mutation replay,
+cookie restoration or closing a remote attached CDP browser. A missing browser
+reference or an exception during the connectivity probe is not treated as a
+confirmed disconnect. Targeted pure helper tests passed; real synthetic
+Chromium recovery and broader regression tests are added for final acceptance.
+This does not repair OAuth refresh or an external CDP/Render service outage.
