@@ -127,3 +127,16 @@ A new authenticated MCP handshake can reattach a still-live browser context, not
 
 ## Canonical candidate compatibility
 Keep the existing private OAuth Interactive Preview as the migration target; do not create another ZIP or delete legacy services. Candidate retains all 25 existing Preview tool names and input parameter contracts and registers 50 in total. Add explicit user-triggered host handshake recovery, exact active-tab metadata validation, confirmed closure, and port real mobile/desktop Chromium panel QA (360/430/1024px and 390px recovery). A separate signed synthetic OAuth MCP/Chromium test checks a renewed access token, unchanged live context, wrong owner/client/resource/expired/scope denial and REST-admin denial. This is not actual IdP refresh or ChatGPT host acceptance. Preserve exact existing Preview URL and OAuth client on any approved migration, verify the existing host connection and refresh grant first, and keep old deployment for rollback. No secret values read or moved; no automatic write replay, production, billing or visibility change.
+
+## Partial host inventory compatibility
+When the trusted parent responds to the managed-tabs read with explicit
+JSON-RPC method-not-found (-32601), keep the basic browser view usable
+by independently verifying the exact existing session ID and open state,
+redacting status URL credentials/query/fragment, and fetching a screenshot.
+Do not invent tab IDs or call advanced tab mutations in this mode. The user
+can explicitly retry tab discovery after refreshing the existing connector.
+Do not downgrade authentication denial, transient transport errors, invalid
+tab metadata, or screenshot failure to missing-tab mode. The panel makes
+no claim that host inventory was refreshed. Synthetic host and real Chromium
+panel tests cover the compatibility path; actual ChatGPT host acceptance
+remains a separate rollout gate.

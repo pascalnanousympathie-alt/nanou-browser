@@ -16,6 +16,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
 <section class="viewport" aria-label="Écran du navigateur"><div id="placeholder" class="empty"><strong>Aucune image</strong>La page s'affiche automatiquement après ouverture ou reprise d'une session.</div><img id="shot" alt="Vue du navigateur Chromium"></section>
 <div class="footer"><span id="session-state" class="muted">Session non vérifiée</span><div class="spacer"></div><button id="scroll-up" title="Défiler vers le haut">&#8593;</button><button id="scroll-down" title="Défiler vers le bas">&#8595;</button><button id="screenshot">Rafraîchir la vue</button></div>
 <div id="notice" role="status" aria-live="polite"></div>
+<p id="capability-state" class="muted" role="status" hidden></p>
 <details id="advanced"><summary>Menu avancé</summary><div class="advanced">
 <div class="actions"><button id="open">Nouvelle session</button><button id="close">Fermer la session</button><button id="tabs-list">Actualiser les onglets</button><button id="tabs-switch">Choisir l'onglet</button><button id="snapshot">Inspecter</button><button id="controls">Champs du formulaire</button></div>
 <label class="field"><span>ID de session (diagnostic)</span><input id="sid" autocomplete="off" spellcheck="false" placeholder="ID d'une session existante"></label>
@@ -32,6 +33,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
 (() => {
   const $ = id => document.getElementById(id);
   let seq=1, ready=false, connecting=false, busy=false, ended=false, bootId="", queuedAttach=false, modes=[], currentMode="inline";
+  let tabsUnavailable=false;
   const pending=new Map(), appId="nanou-browser-app";
   const recoverableReads=new Set(["browser_session_status","browser_tabs_list","browser_screenshot"]);
   const retryDelay=1500, readTimeout=35000;
@@ -41,6 +43,11 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   function updateReconnect(){
     $("reconnect").hidden=ready||ended||connecting;
     $("reconnect").disabled=ready||ended||connecting||busy;
+  }
+  function updateTabsAvailability(){
+    for(const id of ["tabs","tabs-open","tabs-switch","tabs-close"])$(id).disabled=busy||ended||tabsUnavailable;
+    $("capability-state").hidden=!tabsUnavailable||ended;
+    $("capability-state").textContent=tabsUnavailable?"Mode compatible : onglets avancés non disponibles dans ce chat. Actualisez le connecteur, puis réessayez les onglets dans le menu avancé.":"";
   }
   const result=v=>{$("result").textContent=typeof v==="string"?v:JSON.stringify(v,null,2);};
   function clearFields(){
@@ -86,6 +93,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     const code=error?.data?.statusCode??error?.data?.status??error?.statusCode??error?.status;
     if(code===401||code===403)return new BridgeFailure("auth","Connexion refusée. Vérifiez l’autorisation du connecteur.");
     if([502,503,504].includes(code))return new BridgeFailure("temporary","Service temporairement indisponible.");
+    if(error?.code===-32601)return new BridgeFailure("unavailable","Outil non disponible dans ce chat.");
     return new BridgeFailure("unknown","Le chat n’a pas confirmé la réponse du service.");
   }
   function send(method,params,timeout=60000){
@@ -123,7 +131,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     }else if(msg.method==="ui/notifications/teardown"){
       ended=true;ready=false;queuedAttach=false;
       for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error("Vue fermée"));}
-      pending.clear();clearSession();status("Vue fermée");updateReconnect();
+      pending.clear();clearSession();status("Vue fermée");updateReconnect();updateTabsAvailability();
     }
   });
   async function rawTool(name,args){
@@ -162,7 +170,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
       notice(e.message||"Erreur");result(e.message||"Erreur");
     }}
     finally{
-      busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);updateReconnect();
+      busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);updateReconnect();updateTabsAvailability();
       if(!ended){if(success)status("Hôte connecté");drainAttach();}
     }
   }
@@ -196,10 +204,44 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     $("shot").src="data:image/png;base64,"+img.data;
     $("shot").style.display="block";$("placeholder").style.display="none";
   }
+  async function refreshBasicView(session_id){
+    const data=await callTool("browser_session_status",{session_id});
+    if(ended||sid()!==session_id)return;
+    if(data?.session_id!==session_id||data.closed!==false)
+      throw new BridgeFailure("unknown","État de la session non confirmé.");
+    // Status may contain a raw URL. Never display credentials, query or fragment.
+    let display="";
+    if(typeof data.url==="string"){
+      try{
+        const parsed=new URL(data.url);
+        if(["http:","https:"].includes(parsed.protocol)&&!parsed.username&&!parsed.password)
+          display=parsed.origin+parsed.pathname;
+      }catch{}
+    }
+    clearTabs();$("url").value=display;
+    $("session-state").textContent="Session active · mode compatible";
+    result({session_id,url:display,mode:"compatible"});
+    await capture(session_id);
+  }
   async function refreshView(session_id){
     clearImage();
     try{
-      if(await refreshTabs(session_id))await capture(session_id);
+      if(!tabsUnavailable){
+        let confirmed=false;
+        try{
+          confirmed=await refreshTabs(session_id);
+        }catch(e){
+          // Only an explicit parent JSON-RPC method-not-found permits fallback.
+          // Authentication failures, timeouts and invalid metadata still fail closed.
+          if(e.kind!=="unavailable"||ended||sid()!==session_id)throw e;
+          tabsUnavailable=true;updateTabsAvailability();
+        }
+        if(!tabsUnavailable){
+          if(confirmed)await capture(session_id);
+          return;
+        }
+      }
+      await refreshBasicView(session_id);
     }catch(e){
       if(!ended&&sid()===session_id){clearImage();$("session-state").textContent="Session ou vue à vérifier";}
       throw e;
@@ -278,6 +320,8 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   }
   async function change(name,args={}){
     const session_id=needSid();
+    if(tabsUnavailable&&["browser_tab_create","browser_tab_switch","browser_tab_close"].includes(name))
+      throw new BridgeFailure("unavailable","Onglets avancés non disponibles.");
     clearImage();
     let r;
     try{r=await callTool(name,{session_id,...args});}
@@ -304,7 +348,9 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
   $("url").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("go").onclick();}};
   $("back").onclick=()=>action(()=>change("browser_back"));
   $("reload").onclick=()=>action(()=>change("browser_reload"));
-  $("tabs-list").onclick=()=>action(()=>refreshView(needSid()));
+  $("tabs-list").onclick=()=>action(async()=>{
+    const id=needSid();tabsUnavailable=false;updateTabsAvailability();await refreshView(id);
+  });
   $("tabs-open").onclick=()=>action(()=>change("browser_tab_create",{url:needUrl()}));
   $("tabs-switch").onclick=()=>action(()=>change("browser_tab_switch",{tab_id:needTab()}));
   $("tabs").onchange=$("tabs-switch").onclick;

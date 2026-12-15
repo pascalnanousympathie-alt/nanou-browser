@@ -5,16 +5,18 @@ const fs=require("node:fs");
 const path=require("node:path");
 const html=fs.readFileSync(path.join(__dirname,"../browser_ui.html"),"utf8");
 
-async function harness({active=false, image=true, fullscreen=true, initialStatusFault=null, initialHandshakeFault=null}={}){
+async function harness({active=false, image=true, fullscreen=true, initialStatusFault=null, initialHandshakeFault=null, initialTabsFault=null}={}){
   const fields={},calls=[],requests=[];
   class Option{constructor(text,value){Object.assign(this,{text,value});}}
   for(const [,id] of html.matchAll(/ id="([^"]+)"/g)){
     fields[id]={style:{},value:"",items:[],add(o){this.items.push(o);},
       replaceChildren(...items){this.items=items;this.value="";},removeAttribute(k){delete this[k];}};
   }
+  fields["capability-state"].hidden=true;
   let receive, current=active?"s1":"", url="https://example.org/actual", selected="tab-a", blocked=false, sends=0;
   const faults=new Map(), overrides=new Map();
   if(initialStatusFault!==null)faults.set("browser_session_status",[initialStatusFault]);
+  if(initialTabsFault!==null)faults.set("browser_tabs_list",[initialTabsFault]);
   let handshakeFault=initialHandshakeFault;
   const parent={postMessage(msg){
     if(!msg.id)return;
@@ -30,7 +32,7 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
       const {name,arguments:a}=msg.params;calls.push(msg.params);
       const fault=faults.get(name)?.shift();
       if(fault!==undefined){
-        receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:{code:-32000,data:{status:fault}}}});
+        receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:typeof fault==="object"?fault:{code:-32000,data:{status:fault}}}});
         return;
       }
       if(overrides.has(name)){
@@ -38,7 +40,7 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
         receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});return;
       }
       let v={};
-      if(name==="browser_session_status")v=current?(a.session_id?{session_id:current,closed:false}:{status:"connected",session_id:current}):{status:"no_active_session"};
+      if(name==="browser_session_status")v=current?(a.session_id?{session_id:current,closed:false,url}:{status:"connected",session_id:current,url}):{status:"no_active_session"};
       else if(name==="browser_session_create"){current="s1";url=a.url;v={session_id:current,url};}
       else if(name==="browser_tabs_list")v={session_id:current,tabs:[{tab_id:"tab-a",active:selected==="tab-a",title:"First",url},{tab_id:"tab-b",active:selected==="tab-b",title:"Second",url:"https://example.org/second"}]};
       else if(name==="browser_screenshot"){result=image?{content:[{type:"image",mimeType:"image/png",data:"aW1hZ2U="}]}:{content:[]};receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});return;}
@@ -52,7 +54,7 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
     }
     receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});
   }};
-  vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,setTimeout:(fn,ms)=>setTimeout(fn,ms===1500?0:ms),clearTimeout});
+  vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,URL,setTimeout:(fn,ms)=>setTimeout(fn,ms===1500?0:ms),clearTimeout});
   const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
   await settle();
   return {fields,calls,requests,settle,setBlocked:v=>{blocked=v;},countClicks:()=>sends,
@@ -183,4 +185,42 @@ test("invalid tabs metadata does not display a stale frame or report a connected
   assert.equal(f.sid.value,"s1");assert.equal(f.shot.src,undefined);
   assert.match(f.notice.textContent,/Onglets non confirmés/);
   assert.match(f.status.textContent,/vérifier/);
+});
+
+test("explicit unavailable tabs use a verified basic view without replaying or inventing tabs",async()=>{
+  const h=await harness({active:true,initialTabsFault:{code:-32601}}), f=h.fields;
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list","browser_session_status","browser_screenshot"]);
+  assert.equal(f.sid.value,"s1");assert.equal(f.url.value,"https://example.org/actual");assert.ok(f.shot.src);
+  assert.match(f["session-state"].textContent,/mode compatible/);
+  assert.equal(f["capability-state"].hidden,false);assert.equal(f.tabs.disabled,true);
+  assert.equal(f["tabs-open"].disabled,true);assert.equal(f["tabs-close"].disabled,true);
+  const n=h.calls.length;await f["tabs-open"].onclick();
+  assert.equal(h.calls.length,n,"disabled tab mutation cannot dispatch");
+  f.url.value="https://example.org/new";await f.go.onclick();
+  assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_navigate","browser_session_status","browser_screenshot"]);
+  assert.equal(f.url.value,"https://example.org/new");assert.ok(f.shot.src);
+  await f["tabs-list"].onclick();
+  assert.deepEqual(h.calls.slice(-2).map(x=>x.name),["browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.tabs.disabled,false);assert.equal(f["capability-state"].hidden,true);
+});
+
+test("basic fallback redacts status URL and rejects mismatched session",async()=>{
+  const h=await harness({active:true,initialTabsFault:{code:-32601}}),f=h.fields;
+  h.override("browser_session_status",{session_id:"s1",closed:false,url:"https://example.org/a?token=synthetic#private"});
+  await f.screenshot.onclick();
+  assert.equal(f.url.value,"https://example.org/a");
+  assert.doesNotMatch(f.result.textContent,/synthetic|private/);
+  h.override("browser_session_status",{session_id:"wrong",closed:false,url:"https://example.org/"});
+  await f.screenshot.onclick();
+  assert.equal(f.shot.src,undefined);assert.match(f.notice.textContent,/non confirmé/);
+});
+
+test("tab authorization denial and missing screenshot never select compatibility mode",async()=>{
+  const h=await harness({active:true,initialTabsFault:403}),f=h.fields;
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list"]);
+  assert.equal(f.status.textContent,"Autorisation requise");assert.equal(f["capability-state"].hidden,true);
+  const h2=await harness({active:true});
+  h2.fail("browser_screenshot",{code:-32601});
+  await h2.fields.screenshot.onclick();
+  assert.equal(h2.fields["capability-state"].hidden,true);assert.equal(h2.fields.shot.src,undefined);
 });
