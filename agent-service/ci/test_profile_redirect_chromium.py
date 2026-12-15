@@ -62,10 +62,17 @@ def test_profile_http_redirect_never_reaches_second_origin():
                         return
                     await fulfill_without_redirects(route)
                 await context.route("**/*", guarded)
-                page = await context.new_page()
+                # A deliberately aborted navigation can leave a pending Chromium
+                # error-page navigation. Close that page before the next case.
                 for path in ("/redirect", "/same-redirect"):
-                    with pytest.raises(Error):
-                        await page.goto(origin + path, timeout=15000)
+                    blocked_page = await context.new_page()
+                    try:
+                        with pytest.raises(Error, match="ERR_BLOCKED_BY_CLIENT"):
+                            await blocked_page.goto(origin + path, timeout=15000)
+                    finally:
+                        await blocked_page.close()
+
+                page = await context.new_page()
                 await page.goto(origin + "/page", wait_until="load", timeout=15000)
                 assert await page.title() == "Profile test"
                 await page.goto(origin + "/ok", wait_until="load", timeout=15000)
