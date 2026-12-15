@@ -34,3 +34,5 @@ Verify repo, branch, exact HEAD and git status. Never edit Android for MCP tasks
 18. Browser panel additions: keep capture zoom local, distinguish it from actual viewport size, expose existing bounded text-search and viewport methods only through explicit actions. Partial-host fallback must not claim tool activation. Preserve no write replay and existing auth gates. Consolidate final acceptance after implementation; automatic CI stays enabled.
 
 19. Generated-file analysis: verify the four new MCP definitions without changing existing signatures; default-disabled behavior and path restrictions must hold. Validate bounded diff and parser limits, duplicate JSON rejection, no formula execution and unchanged encrypted snapshot on reads. No binary or host filesystem expansion. Distinguish source inventory from installed tools; consolidate final acceptance.
+
+20. Panel initialization: at most one automatic retry on explicit parent HTTP 502/503/504; no retry on silent initialization deadline, 401/403, unknown errors or teardown. Preserve manual reconnect and existing read-only attachment. Never describe this as actual OAuth refresh or Opera repair.

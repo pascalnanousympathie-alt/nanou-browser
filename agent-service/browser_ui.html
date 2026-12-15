@@ -95,14 +95,14 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     };
   }
   class BridgeFailure extends Error {
-    constructor(kind, message){super(message);this.kind=kind;}
+    constructor(kind, message, handshakeRetryable=false){super(message);this.kind=kind;this.handshakeRetryable=handshakeRetryable;}
   }
   function bridgeFailure(error){
     // Only explicit transport statuses from the trusted parent. Do not infer
     // authentication or transient failure from arbitrary website/tool text.
     const code=error?.data?.statusCode??error?.data?.status??error?.statusCode??error?.status;
     if(code===401||code===403)return new BridgeFailure("auth","Connexion refusée. Vérifiez l’autorisation du connecteur.");
-    if([502,503,504].includes(code))return new BridgeFailure("temporary","Service temporairement indisponible.");
+    if([502,503,504].includes(code))return new BridgeFailure("temporary","Service temporairement indisponible.",true);
     if(error?.code===-32601)return new BridgeFailure("unavailable","Outil non disponible dans ce chat.");
     return new BridgeFailure("unknown","Le chat n’a pas confirmé la réponse du service.");
   }
@@ -295,7 +295,20 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     if(ready||connecting||ended||busy)return;
     connecting=true;updateReconnect();status("Connexion au chat…");notice("");
     try{
-      const r=await send("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:appId,version:"0.2.2"},appCapabilities:{availableDisplayModes:["inline","fullscreen"]}},15000);
+      const params={protocolVersion:"2026-01-26",appInfo:{name:appId,version:"0.2.3"},appCapabilities:{availableDisplayModes:["inline","fullscreen"]}};
+      let r;
+      try{
+        r=await send("ui/initialize",params,15000);
+      }catch(e){
+        // One bounded recovery for explicit transient host responses only.
+        // A silent deadline is ambiguous; do not initialize again automatically.
+        // Authorization errors and unknown failures never trigger a retry.
+        if(ended||!e.handshakeRetryable)throw e;
+        status("Connexion en reprise…");
+        await new Promise(resolve=>setTimeout(resolve,retryDelay));
+        if(ended)return;
+        r=await send("ui/initialize",params,15000);
+      }
       if(ended)return;
       if(r?.hostCapabilities&&!r.hostCapabilities.serverTools){status("Outils indisponibles");return;}
       contextChanged(r?.hostContext||{});

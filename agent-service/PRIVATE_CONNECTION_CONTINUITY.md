@@ -140,3 +140,12 @@ tab metadata, or screenshot failure to missing-tab mode. The panel makes
 no claim that host inventory was refreshed. Synthetic host and real Chromium
 panel tests cover the compatibility path; actual ChatGPT host acceptance
 remains a separate rollout gate.
+
+## Automatic panel handshake recovery (candidate)
+On initial ui/initialize, retry once after the existing 1.5-second backoff
+only when the parent explicitly reports HTTP 502/503/504. A silent local
+initialization deadline remains ambiguous and is not automatically replayed.
+After the bounded attempt, use the existing manual panel reconnect control.
+401/403 still require authorization; no credential is refreshed by this
+panel and no browser write is repeated. No keepalive, host policy bypass,
+or live deployment. This is separate from OAuth refresh and Opera CDP.

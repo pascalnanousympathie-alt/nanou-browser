@@ -17,12 +17,13 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
   const faults=new Map(), overrides=new Map();
   if(initialStatusFault!==null)faults.set("browser_session_status",[initialStatusFault]);
   if(initialTabsFault!==null)faults.set("browser_tabs_list",[initialTabsFault]);
-  let handshakeFault=initialHandshakeFault;
+  const handshakeFaults=Array.isArray(initialHandshakeFault)?[...initialHandshakeFault]:initialHandshakeFault===null?[]:[initialHandshakeFault];
   const parent={postMessage(msg){
     if(!msg.id)return;
     requests.push(msg);
-    if(msg.method==="ui/initialize"&&handshakeFault!==null){
-      const code=handshakeFault;handshakeFault=null;
+    if(msg.method==="ui/initialize"&&handshakeFaults.length){
+      const code=handshakeFaults.shift();
+      if(code==="silent")return;
       receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:{code:-32000,data:{status:code}}}});
       return;
     }
@@ -56,7 +57,7 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
     }
     receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,result}});
   }};
-  vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,URL,setTimeout:(fn,ms)=>setTimeout(fn,ms===1500?0:ms),clearTimeout});
+  vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,URL,setTimeout:(fn,ms)=>setTimeout(fn,ms===1500?0:ms===15000?5:ms),clearTimeout});
   const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
   await settle();
   return {fields,calls,requests,settle,setBlocked:v=>{blocked=v;},countClicks:()=>sends,
@@ -160,13 +161,13 @@ test("malformed status is not treated as confirmed session expiry",async()=>{
   assert.match(f.notice.textContent,/non confirmé/);
 });
 
-test("failed initial handshake has an explicit reconnect; retry attaches without creating a session",async()=>{
-  const h=await harness({active:true,initialHandshakeFault:503}),f=h.fields;
+test("two transient handshake failures expose an explicit reconnect without creating a session",async()=>{
+  const h=await harness({active:true,initialHandshakeFault:[503,504]}),f=h.fields;
   assert.equal(h.calls.length,0);assert.equal(f.reconnect.hidden,false);
   assert.equal(f.status.textContent,"Connexion indisponible");
   await Promise.all([f.reconnect.onclick(),f.reconnect.onclick()]);
   await h.settle();
-  assert.equal(h.requests.filter(x=>x.method==="ui/initialize").length,2);
+  assert.equal(h.requests.filter(x=>x.method==="ui/initialize").length,3);
   assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list","browser_screenshot"]);
   assert.equal(f.reconnect.hidden,true);assert.equal(f.sid.value,"s1");assert.ok(f.shot.src);
 });
@@ -261,4 +262,28 @@ test("advanced search and viewport remain unavailable in partial host mode",asyn
   f["find-query"].value="demo";await f["find-text"].onclick();
   f["viewport-size"].value="390x780";await f["viewport-apply"].onclick();
   assert.equal(h.calls.length,n);
+});
+
+test("explicit transient handshake error recovers automatically once",async()=>{
+  const h=await harness({active:true,initialHandshakeFault:503}),f=h.fields;
+  assert.equal(h.requests.filter(x=>x.method==="ui/initialize").length,2);
+  assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list","browser_screenshot"]);
+  assert.equal(f.sid.value,"s1");assert.equal(f.reconnect.hidden,true);
+  assert.equal(f.status.textContent,"Hôte connecté");
+});
+
+test("initial authorization rejection does not attempt automatic reconnect",async()=>{
+  for(const code of [401,403]){
+    const h=await harness({active:true,initialHandshakeFault:code}),f=h.fields;
+    assert.equal(h.requests.filter(x=>x.method==="ui/initialize").length,1);
+    assert.equal(h.calls.length,0);assert.equal(f.status.textContent,"Autorisation requise");
+    assert.equal(f.reconnect.hidden,false);
+  }
+});
+
+test("silent initialization timeout is not automatically replayed",async()=>{
+  const h=await harness({active:true,initialHandshakeFault:"silent"}),f=h.fields;
+  assert.equal(h.requests.filter(x=>x.method==="ui/initialize").length,1);
+  assert.equal(h.calls.length,0);assert.equal(f.reconnect.hidden,false);
+  assert.equal(f.status.textContent,"Connexion indisponible");
 });
