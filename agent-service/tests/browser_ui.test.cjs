@@ -316,3 +316,50 @@ test("malformed reply after a gateway failure ends automatic recovery",async()=>
   assert.equal(h.fields.status.textContent,"Réponse de l’hôte invalide");
   assert.equal(h.fields.reconnect.disabled,false);
 });
+
+test("authorization loss clears stale state and requires explicit read-only resume",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  for(const code of [401,403]){
+    f.target.value="City";f.value.value="Tana";
+    h.fail("browser_scroll",code);
+    const n=h.calls.length;
+    await f["scroll-down"].onclick();
+    assert.equal(f.sid.value,"s1");
+    assert.equal(f.url.value,"");
+    assert.equal(f.value.value,"");
+    assert.equal(f.target.value,"");
+    assert.equal(f.shot.src,undefined);
+    assert.match(f.notice.textContent,/Reprendre/);
+    h.notify("ui/notifications/tool-result",{structuredContent:{session_id:"other"}});
+    await f.go.onclick();
+    await f.close.onclick();
+    assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_scroll"]);
+    await f.resume.onclick();
+    assert.deepEqual(h.calls.slice(n+1).map(x=>x.name),["browser_session_status","browser_tabs_list","browser_screenshot"]);
+    assert.equal(h.calls[n+1].arguments.session_id,"s1");
+    assert.ok(f.shot.src);
+  }
+});
+
+test("a failed resume keeps actions paused until a verified read",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  h.fail("browser_session_status",401,502,504);
+  await f.resume.onclick();await f.resume.onclick();
+  await f.reload.onclick();
+  assert.equal(h.calls.some(x=>x.name==="browser_reload"),false);
+  h.expire();await f.resume.onclick();
+  assert.equal(f.sid.value,"");
+  assert.equal(h.calls.some(x=>x.name==="browser_session_create"),false);
+});
+
+test("50 transient recovery cycles keep one session and perform reads only",async()=>{
+  const h=await harness({active:true}),f=h.fields;
+  for(let i=0;i<50;i++){
+    const n=h.calls.length;
+    h.fail("browser_session_status",[502,503,504][i%3]);
+    await f.resume.onclick();
+    assert.deepEqual(h.calls.slice(n).map(x=>x.name),["browser_session_status","browser_session_status","browser_tabs_list","browser_screenshot"]);
+    assert.ok(h.calls.slice(n).every(x=>x.arguments.session_id==="s1"));
+    assert.ok(f.shot.src);
+  }
+});

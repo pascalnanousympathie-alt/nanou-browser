@@ -35,7 +35,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
 (() => {
   const $ = id => document.getElementById(id);
   let seq=1, ready=false, connecting=false, busy=false, ended=false, bootId="", queuedAttach=false, modes=[], currentMode="inline";
-  let tabsUnavailable=false;
+  let tabsUnavailable=false, resumeRequired=false;
   const pending=new Map(), appId="nanou-browser-app";
   const recoverableReads=new Set(["browser_session_status","browser_tabs_list","browser_screenshot"]);
   const retryDelay=1500, readTimeout=35000;
@@ -47,7 +47,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     $("reconnect").disabled=ready||ended||connecting||busy;
   }
   function updateTabsAvailability(){
-    for(const id of ["tabs","tabs-open","tabs-switch","tabs-close","find-text","find-query","viewport-size","viewport-apply"])$(id).disabled=busy||ended||tabsUnavailable;
+    for(const id of ["tabs","tabs-open","tabs-switch","tabs-close","find-text","find-query","viewport-size","viewport-apply"])$(id).disabled=busy||ended||resumeRequired||tabsUnavailable;
     $("capability-state").hidden=!tabsUnavailable||ended;
     $("capability-state").textContent=tabsUnavailable?"Mode compatible : onglets avancés non disponibles dans ce chat. Actualisez le connecteur, puis réessayez les onglets dans le menu avancé.":"";
   }
@@ -122,7 +122,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     $("fullscreen").textContent=currentMode==="fullscreen"?"Réduire":"Agrandir";
   }
   window.addEventListener("message",event=>{
-    if(event.source!==window.parent||event.data?.jsonrpc!=="2.0")return;
+    if(ended||event.source!==window.parent||event.data?.jsonrpc!=="2.0")return;
     const msg=event.data;
     if(Object.prototype.hasOwnProperty.call(msg,"id")&&pending.has(msg.id)){
       const p=pending.get(msg.id);pending.delete(msg.id);clearTimeout(p.timer);
@@ -134,7 +134,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
       const data=msg.params?.structuredContent;
       if(typeof data?.session_id==="string"&&data.session_id){
         bootId=data.session_id;
-        if(ready&&bootId!==sid()){queuedAttach=true;drainAttach();}
+        if(ready&&!resumeRequired&&bootId!==sid()){queuedAttach=true;drainAttach();}
       }
     }else if(msg.method==="ui/notifications/host-context-changed"){
       contextChanged(msg.params||{});
@@ -168,19 +168,27 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     return data;
   }
   async function callTool(name,args){return unpack(await rawTool(name,args));}
-  async function action(fn){
-    if(busy||ended)return;
+  async function action(fn,{resume=false}={}){
+    if(busy||ended||(resumeRequired&&!resume))return;
     if(!ready){notice("La connexion au chat n'est pas prête.");return;}
     busy=true;notice("");document.querySelectorAll("button").forEach(b=>b.disabled=true);status("En cours...");
     let success=false;
-    try{await fn();success=true;}
+    try{await fn();success=true;if(resume)resumeRequired=false;}
     catch(e){if(!ended){
+      if(e.kind==="auth"){
+        // Keep only the ID for an explicit status check after reauthorization.
+        resumeRequired=true;queuedAttach=false;bootId="";
+        clearFields();clearTabs();$("url").value="";$("find-query").value="";
+      }
       if(e.kind&&e.kind!=="uncertain"){clearImage();$("session-state").textContent="Session non vérifiée";}
       status(e.kind==="auth"?"Autorisation requise":"Service ou action à vérifier");
-      notice(e.message||"Erreur");result(e.message||"Erreur");
+      notice(resumeRequired?"Vérifiez la connexion du module dans ChatGPT, puis cliquez sur Reprendre.":e.message||"Erreur");
+      result(e.message||"Erreur");
     }}
     finally{
-      busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);updateReconnect();updateTabsAvailability();
+      busy=false;
+      document.querySelectorAll("button").forEach(b=>b.disabled=ended||(resumeRequired&&b.id!=="resume"));
+      updateReconnect();updateTabsAvailability();
       if(!ended){if(success)status("Hôte connecté");drainAttach();}
     }
   }
@@ -286,7 +294,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     await refreshView(r.session_id);
   }
   function drainAttach(){
-    if(!ready||ended||busy||!queuedAttach)return;
+    if(!ready||ended||busy||resumeRequired||!queuedAttach)return;
     queuedAttach=false;
     const id=bootId;bootId="";
     void action(()=>attachExisting(id));
@@ -370,7 +378,7 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
     if(r?.mode!==next)notice("Le chat n'a pas accepté ce mode d'affichage.");
   });
   $("open").onclick=()=>action(open);
-  $("resume").onclick=()=>action(()=>attachExisting(sid()));
+  $("resume").onclick=()=>action(()=>attachExisting(sid()),{resume:true});
   $("reconnect").onclick=connect;
   $("go").onclick=()=>action(()=>sid()?change("browser_navigate",{url:needUrl()}):open());
   $("url").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("go").onclick();}};
