@@ -31,10 +31,11 @@ from oauth_resource import configured_oauth
 from advanced_navigation import AdvancedNavigation
 from private_workspace import PrivateWorkspace
 from private_profile_store import PostgresProfileStore
+from profile_redirect_guard import fulfill_without_redirects
 from profile_vault import _serialize_state, _origin
 from private_worker_bridge import worker_status, worker_execute
 import github_ci_bridge as github_ci
-from memory_profile import low_memory_mode, default_viewport
+from memory_profile import low_memory_mode, default_viewport, discard_disconnected_sessions
 
 LOW_MEMORY_MODE = low_memory_mode()
 
@@ -236,9 +237,7 @@ class BrowserPool:
         async with self._browser_lock:
             if self._browser is not None and self._browser.is_connected():
                 return self._browser
-            if self._browser is not None:
-                # A disconnected browser invalidates every context/session ID.
-                self._sessions.clear()
+            discard_disconnected_sessions(self._browser, self._sessions, credential_approvals.revoke_session)
             if self._playwright is not None:
                 try:
                     await self._playwright.stop()
@@ -276,6 +275,8 @@ class BrowserPool:
         await route.continue_()
 
     async def _expire_idle_sessions(self) -> None:
+        # A dead Chromium handle must not consume the low-memory session slot.
+        discard_disconnected_sessions(self._browser, self._sessions, credential_approvals.revoke_session)
         now = time.time()
         expired = [
             key for key, value in self._sessions.items()
@@ -296,15 +297,18 @@ class BrowserPool:
             oldest = min(self._sessions.values(), key=lambda item: item.last_used_at)
             await self.close(oldest.session_id)
 
+    async def _profile_fetch_once(self, route: Any) -> None:
+        await fulfill_without_redirects(route)
+
     async def _profile_route(self, route: Any, origin: str) -> None:
         try:
-            allowed = _page_https_origin(route.request.url) == origin
+            if _page_https_origin(route.request.url) != origin:
+                raise ValueError("Profile origin mismatch.")
+            await _assert_public_url(route.request.url)
         except ValueError:
-            allowed = False
-        if not allowed:
             await route.abort("blockedbyclient")
             return
-        await self._guard_route(route)
+        await self._profile_fetch_once(route)
 
     async def create(self, url: str, *, profile_state: dict | None = None,
                      profile_origin: str | None = None) -> BrowserSession:
@@ -410,6 +414,7 @@ class BrowserPool:
                 self._sessions.pop(session_id, None)
 
     def get(self, session_id: str) -> BrowserSession:
+        discard_disconnected_sessions(self._browser, self._sessions, credential_approvals.revoke_session)
         session = self._sessions.get(session_id)
         now = time.time()
         if session is None or now - session.last_used_at > SESSION_TTL_SECONDS:
@@ -1797,9 +1802,9 @@ async def browser_resize_viewport(session_id: str, width: int, height: int) -> d
 
 
 @mcp.tool()
-async def worker_execution_status() -> dict[str, Any]:
-    """Report private worker readiness without executing code or exposing configuration."""
-    return worker_status()
+async def worker_execution_status(probe: bool = False) -> dict[str, Any]:
+    """Report configuration; opt-in probe checks authenticated gateway only, never code execution."""
+    return await asyncio.to_thread(worker_status, probe)
 
 
 @mcp.tool()
@@ -1902,6 +1907,30 @@ async def file_read_lines(path: str, start_line: int = 1, count: int = 100) -> d
 async def file_search(query: str) -> dict[str, Any]:
     """Search generated text files literally; returns bounded matching lines."""
     return await asyncio.to_thread(private_workspace.invoke, "file_search", {"query": query})
+
+
+@mcp.tool()
+async def file_text_stats(path: str) -> dict[str, Any]:
+    """Count characters, whitespace-delimited words, lines and blank lines in a generated text file."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_text_stats", {"path": path})
+
+
+@mcp.tool()
+async def file_diff(path: str, other_path: str) -> dict[str, Any]:
+    """Compare two generated text files, returning their revisions and a bounded unified diff. No writes."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_diff", {"path": path, "other_path": other_path})
+
+
+@mcp.tool()
+async def file_csv_profile(path: str, delimiter: str = ",") -> dict[str, Any]:
+    """Count rows, columns, cells and empty cells in a generated CSV. Never evaluate spreadsheet formulas."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_csv_profile", {"path": path, "delimiter": delimiter})
+
+
+@mcp.tool()
+async def file_json_profile(path: str) -> dict[str, Any]:
+    """Validate a generated JSON document and count value types and nesting without returning its values."""
+    return await asyncio.to_thread(private_workspace.invoke, "file_json_profile", {"path": path})
 
 
 @mcp.tool()

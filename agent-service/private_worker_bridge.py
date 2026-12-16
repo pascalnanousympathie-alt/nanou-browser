@@ -38,9 +38,56 @@ def _configuration():
     return "configured_unverified", (endpoint, token)
 
 
-def worker_status():
-    status, _ = _configuration()
+def worker_status(probe=False):
+    status, config = _configuration()
+    if type(probe) is not bool:
+        status = "invalid_probe"
+    elif probe and config is not None:
+        if not _SLOT.acquire(blocking=False):
+            return {"status": "gateway_busy", "execution_available": False}
+        try:
+            code, reply = _probe(*config)
+            if code in (401, 403):
+                status = "gateway_denied"
+            elif code != 200:
+                status = "gateway_unavailable"
+            elif reply == {"status": "gateway_authenticated", "protocol": "nanou-reviewed-worker-v1"}:
+                status = "gateway_authenticated"
+            else:
+                status = "gateway_response_invalid"
+        except Exception:
+            # Never expose endpoint, credentials, remote body or exception text.
+            status = "gateway_unverified"
+        finally:
+            _SLOT.release()
+    # Even a valid authenticated response is not proof of Docker execution.
     return {"status": status, "execution_available": False}
+
+
+def _probe(endpoint, token):
+    import httpx
+    # Only the already validated operator-configured origin is contacted.
+    if not endpoint.endswith("/v1/execute"):
+        raise ValueError("Invalid worker endpoint.")
+    status_url = endpoint[:-len("/v1/execute")] + "/v1/status"
+    deadline = time.monotonic() + 8
+    with httpx.Client(verify=True, follow_redirects=False, trust_env=False,
+                      timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+        with client.stream("GET", status_url,
+                           headers={"Authorization": "Bearer " + token,
+                                    "Accept": "application/json",
+                                    "Accept-Encoding": "identity"}) as response:
+            if response.status_code != 200:
+                return response.status_code, None
+            if (response.headers.get("content-type", "").split(";")[0].strip() != "application/json"
+                    or response.headers.get("content-encoding", "identity").lower() != "identity"):
+                raise ValueError("Unexpected worker status response.")
+            body = bytearray()
+            for chunk in response.iter_bytes(chunk_size=1024):
+                if time.monotonic() > deadline or len(body) + len(chunk) > 4096:
+                    raise ValueError("Worker status response exceeded bound.")
+                body.extend(chunk)
+            return 200, json.loads(body)
 
 
 def _post(endpoint, token, payload):

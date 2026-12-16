@@ -63,3 +63,35 @@ def test_explicit_expired_id_is_not_revived(monkeypatch):
         assert session.last_used_at == expired
         assert (await server.browser_session_status("unknown"))["status"] == "no_active_session"
     asyncio.run(check())
+
+
+def test_dead_browser_does_not_block_low_memory_capacity(monkeypatch):
+    async def check():
+        pool = server.BrowserPool()
+        monkeypatch.setattr(server, "LOW_MEMORY_MODE", True)
+        monkeypatch.setattr(server, "MAX_SESSIONS", 1)
+        registry = server.CredentialApprovalRegistry()
+        monkeypatch.setattr(server, "credential_approvals", registry)
+        pool._browser = SimpleNamespace(is_connected=lambda: False)
+        pool._sessions["lost"] = server.BrowserSession("lost", None, SimpleNamespace())
+        registry.approve("lost", "DEMO")
+        await pool._expire_sessions()
+        assert not pool._sessions and not registry.consume("lost", "DEMO")
+    asyncio.run(check())
+
+
+def test_explicit_disconnected_id_cannot_refresh_idle_time(monkeypatch):
+    async def check():
+        pool = server.BrowserPool()
+        monkeypatch.setattr(server, "pool", pool)
+        registry = server.CredentialApprovalRegistry()
+        monkeypatch.setattr(server, "credential_approvals", registry)
+        pool._browser = SimpleNamespace(is_connected=lambda: False)
+        stamp = time.time() - 1
+        session = server.BrowserSession("lost", None, SimpleNamespace(), last_used_at=stamp)
+        pool._sessions["lost"] = session
+        registry.approve("lost", "DEMO")
+        assert (await server.browser_session_status("lost"))["status"] == "no_active_session"
+        assert session.last_used_at == stamp and not pool._sessions
+        assert not registry.consume("lost", "DEMO")
+    asyncio.run(check())

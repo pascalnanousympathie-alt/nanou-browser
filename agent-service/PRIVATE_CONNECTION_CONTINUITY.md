@@ -124,3 +124,39 @@ OpenAI portable plugin packaging documents fixed bearer auth for non-public uses
 
 ## Bounded panel recovery and transport continuity
 A new authenticated MCP handshake can reattach a still-live browser context, not create a new one. The panel distinguishes host/transport errors from confirmed absence and preserves a known session ID on failure. Only session status, managed-tab metadata and screenshot reads retry once, only on explicit 502/503/504 or a bounded timeout; no polling, keepalive or automatic write replay. After an ambiguous navigation/create/close failure it reads current state, reports the action unconfirmed, and does not resend it. 401/403 stop with an authorization-required status. Explicit expired IDs cannot refresh their idle clock. Tests include synthetic host faults and a new actual MCP transport session with the same private credential and real synthetic Chromium state. This does not perform OAuth refresh or recover cookies after a Render process restart. Stateless HTTP was not enabled: pinned Python SDK v1.30 has a reported stateless GET/SSE compatibility issue; treat a future transport mode as a separate host-compatibility gate.
+
+## Canonical candidate compatibility
+Keep the existing private OAuth Interactive Preview as the migration target; do not create another ZIP or delete legacy services. Candidate retains all 25 existing Preview tool names and input parameter contracts and registers 50 in total. Add explicit user-triggered host handshake recovery, exact active-tab metadata validation, confirmed closure, and port real mobile/desktop Chromium panel QA (360/430/1024px and 390px recovery). A separate signed synthetic OAuth MCP/Chromium test checks a renewed access token, unchanged live context, wrong owner/client/resource/expired/scope denial and REST-admin denial. This is not actual IdP refresh or ChatGPT host acceptance. Preserve exact existing Preview URL and OAuth client on any approved migration, verify the existing host connection and refresh grant first, and keep old deployment for rollback. No secret values read or moved; no automatic write replay, production, billing or visibility change.
+
+## Partial host inventory compatibility
+When the trusted parent responds to the managed-tabs read with explicit
+JSON-RPC method-not-found (-32601), keep the basic browser view usable
+by independently verifying the exact existing session ID and open state,
+redacting status URL credentials/query/fragment, and fetching a screenshot.
+Do not invent tab IDs or call advanced tab mutations in this mode. The user
+can explicitly retry tab discovery after refreshing the existing connector.
+Do not downgrade authentication denial, transient transport errors, invalid
+tab metadata, or screenshot failure to missing-tab mode. The panel makes
+no claim that host inventory was refreshed. Synthetic host and real Chromium
+panel tests cover the compatibility path; actual ChatGPT host acceptance
+remains a separate rollout gate.
+
+## Automatic panel handshake recovery (candidate)
+On initial ui/initialize, retry once after the existing 1.5-second backoff
+only when the parent explicitly reports HTTP 502/503/504. A silent local
+initialization deadline remains ambiguous and is not automatically replayed.
+After the bounded attempt, use the existing manual panel reconnect control.
+401/403 still require authorization; no credential is refreshed by this
+panel and no browser write is repeated. No keepalive, host policy bypass,
+or live deployment. This is separate from OAuth refresh and Opera CDP.
+
+## Confirmed browser disconnect recovery
+Before checking idle expiry, low-memory capacity or explicit session IDs,
+discard handles only if the existing Playwright browser reports disconnected.
+Revoke pending one-use approvals for those lost IDs. The normal creation
+path can then launch a fresh browser/context; no automatic mutation replay,
+cookie restoration or closing a remote attached CDP browser. A missing browser
+reference or an exception during the connectivity probe is not treated as a
+confirmed disconnect. Targeted pure helper tests passed; real synthetic
+Chromium recovery and broader regression tests are added for final acceptance.
+This does not repair OAuth refresh or an external CDP/Render service outage.

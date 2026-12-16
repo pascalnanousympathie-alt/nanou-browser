@@ -8,7 +8,12 @@ The validation rules are adapted from public_workspace.py at 5b50330.
 """
 from __future__ import annotations
 
+import csv
+import difflib
 import hashlib
+import io
+import json
+import math
 import os
 from pathlib import PurePosixPath
 import re
@@ -72,6 +77,10 @@ TOOLS = {
     "file_append": {"path", "revision", "text"},
     "file_replace": {"path", "revision", "old", "new"},
     "file_read_lines": {"path", "start_line", "count"},
+    "file_text_stats": {"path"},
+    "file_diff": {"path", "other_path"},
+    "file_csv_profile": {"path", "delimiter"},
+    "file_json_profile": {"path"},
 }
 
 
@@ -90,6 +99,84 @@ def _encode(path, text):
         raise ValueError("File exceeds byte limit.")
     text_content(data)
     return data
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON member.")
+        result[key] = value
+    return result
+
+
+def _finite_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("Non-finite JSON number.")
+    return parsed
+
+
+def _reject_constant(_):
+    raise ValueError("Non-standard JSON constant.")
+
+
+def _json_profile(value):
+    try:
+        root = json.loads(value, object_pairs_hook=_unique_json_object,
+                          parse_float=_finite_float, parse_constant=_reject_constant)
+    except RecursionError:
+        raise ValueError("JSON nesting limit reached.") from None
+    counts = {name: 0 for name in ("object", "array", "string", "number", "boolean", "null")}
+    stack = [(root, 0)]
+    max_depth = 0
+    while stack:
+        item, depth = stack.pop()
+        if depth > 64:
+            raise ValueError("JSON nesting limit reached.")
+        max_depth = max(max_depth, depth)
+        if isinstance(item, dict):
+            kind = "object"
+            stack.extend((v, depth + 1) for v in item.values())
+        elif isinstance(item, list):
+            kind = "array"
+            stack.extend((v, depth + 1) for v in item)
+        elif isinstance(item, str):
+            kind = "string"
+        elif isinstance(item, bool):
+            kind = "boolean"
+        elif item is None:
+            kind = "null"
+        else:
+            kind = "number"
+        counts[kind] += 1
+        if depth == 0:
+            root_type = kind
+    return {"root_type": root_type, "max_depth": max_depth, "nodes": sum(counts.values()),
+            "types": counts}
+
+
+def _csv_profile(value, delimiter):
+    if delimiter not in (",", ";", "\t"):
+        raise ValueError("Use comma, semicolon or tab.")
+    rows = cells = empty_cells = max_columns = 0
+    min_columns = None
+    try:
+        for row in csv.reader(io.StringIO(value, newline=""), delimiter=delimiter, strict=True):
+            rows += 1
+            width = len(row)
+            if rows > 512 or width > 128:
+                raise ValueError("CSV analysis limit reached.")
+            cells += width
+            empty_cells += sum(cell == "" for cell in row)
+            max_columns = max(max_columns, width)
+            min_columns = width if min_columns is None else min(min_columns, width)
+    except csv.Error:
+        raise ValueError("Invalid CSV.") from None
+    return {"rows": rows, "cells": cells, "empty_cells": empty_cells,
+            "min_columns": min_columns or 0, "max_columns": max_columns,
+            "rectangular": min_columns is None or min_columns == max_columns}
+
 
 
 class PrivateWorkspace:
@@ -157,6 +244,37 @@ class PrivateWorkspace:
         row = self._file(path)
         if name == "file_info":
             return self._meta(path, row)
+        if name == "file_text_stats":
+            value = text_content(row[2])
+            lines = value.splitlines()
+            return {**self._meta(path, row), "characters": len(value), "words": len(value.split()),
+                    "lines": len(lines), "blank_lines": sum(not line.strip() for line in lines)}
+        if name == "file_csv_profile":
+            if PurePosixPath(path).suffix.lower() != ".csv":
+                raise ValueError("CSV file required.")
+            return {**self._meta(path, row), **_csv_profile(text_content(row[2]), args["delimiter"])}
+        if name == "file_json_profile":
+            if PurePosixPath(path).suffix.lower() != ".json":
+                raise ValueError("JSON file required.")
+            return {**self._meta(path, row), **_json_profile(text_content(row[2]))}
+        if name == "file_diff":
+            other_path = _path(args["other_path"])
+            other = self._file(other_path)
+            left = text_content(row[2]).splitlines(keepends=True)
+            right = text_content(other[2]).splitlines(keepends=True)
+            if len(left) > 512 or len(right) > 512:
+                raise ValueError("Diff exceeds bounded line count.")
+            lines = []
+            total = 0
+            truncated = False
+            for line in difflib.unified_diff(left, right, fromfile=path, tofile=other_path, n=2):
+                if total + len(line) > 8000:
+                    truncated = True
+                    break
+                lines.append(line)
+                total += len(line)
+            return {"left": self._meta(path, row), "right": self._meta(other_path, other),
+                    "identical": row[2] == other[2], "diff_lines": lines, "truncated": truncated}
         if name == "file_read":
             value = text_content(row[2])
             offset = args["offset"]
