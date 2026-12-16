@@ -9,7 +9,7 @@ PARENT = """<!doctype html><meta name=viewport content='width=device-width, init
 <style>body{margin:0}iframe{display:block;width:100%;height:95vh;border:0}</style>
 <iframe id="view" sandbox="allow-scripts"></iframe>
 <script>
-window.calls=[];window.initCalls=0;window.failInitialize=false;window.failTabs=false;
+window.calls=[];window.initCalls=0;window.failInitialize=0;window.failTabs=false;
 window.addEventListener('message',e=>{
  const view=document.getElementById('view');
  if(e.source!==view.contentWindow||e.data?.jsonrpc!=='2.0')return;
@@ -18,7 +18,7 @@ window.addEventListener('message',e=>{
  if(m.method==='ui/initialize'){
    window.initCalls++;
    if(window.failInitialize){
-     window.failInitialize=false;
+     window.failInitialize--;
      e.source.postMessage({jsonrpc:'2.0',id:m.id,error:{code:-32000,data:{status:503}}},'*');
      return;
    }
@@ -80,15 +80,29 @@ def test_browser_panel_layout_and_auto_attach():
             page.close()
         page = browser.new_page(viewport={"width": 390, "height": 844})
         page.set_content(PARENT)
-        page.evaluate("({html,png})=>{window.failInitialize=true;window.fixturePNG=png;document.getElementById('view').srcdoc=html;}", {"html": HTML, "png": image})
+        page.evaluate("({html,png})=>{window.failInitialize=1;window.fixturePNG=png;document.getElementById('view').srcdoc=html;}", {"html": HTML, "png": image})
+        frame = page.frame_locator("#view")
+        expect(frame.locator("#shot")).to_be_visible()
+        expect(frame.locator("#status")).to_have_text("Hôte connecté")
+        assert frame.locator("#reconnect").is_hidden()
+        assert page.evaluate("window.initCalls") == 2
+        assert page.evaluate("window.calls") == ["browser_session_status","browser_tabs_list","browser_screenshot"]
+        page.screenshot(path=str(destination / "panel-auto-reconnect-390.png"))
+        print("Chromium panel automatic handshake recovery: PASS")
+        page.close()
+
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.set_content(PARENT)
+        page.evaluate("({html,png})=>{window.failInitialize=2;window.fixturePNG=png;document.getElementById('view').srcdoc=html;}", {"html": HTML, "png": image})
         frame = page.frame_locator("#view")
         expect(frame.locator("#reconnect")).to_be_visible()
         expect(frame.locator("#status")).to_have_text("Connexion indisponible")
         assert page.evaluate("window.calls") == []
+        assert page.evaluate("window.initCalls") == 2
         frame.locator("#reconnect").click()
         expect(frame.locator("#shot")).to_be_visible()
         expect(frame.locator("#status")).to_have_text("Hôte connecté")
-        assert page.evaluate("window.initCalls") == 2
+        assert page.evaluate("window.initCalls") == 3
         assert page.evaluate("window.calls") == ["browser_session_status","browser_tabs_list","browser_screenshot"]
         page.screenshot(path=str(destination / "panel-reconnect-390.png"))
         print("Chromium panel handshake recovery: PASS")
