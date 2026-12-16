@@ -310,7 +310,12 @@ details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer;co
         r=await send("ui/initialize",params,15000);
       }
       if(ended)return;
-      if(r?.hostCapabilities&&!r.hostCapabilities.serverTools){status("Outils indisponibles");return;}
+      const capabilities=r?.hostCapabilities;
+      const isRecord=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
+      if(!isRecord(r)||!isRecord(capabilities)){
+        status("Réponse de l’hôte invalide");return;
+      }
+      if(!isRecord(capabilities.serverTools)){status("Outils indisponibles");return;}
       contextChanged(r?.hostContext||{});
       window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"},"*");
       ready=true;status("Hôte connecté");queuedAttach=true;

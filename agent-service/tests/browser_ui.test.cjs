@@ -6,7 +6,7 @@ const path=require("node:path");
 const html=fs.readFileSync(path.join(__dirname,"../browser_ui.html"),"utf8");
 
 async function harness({active=false, image=true, fullscreen=true, initialStatusFault=null, initialHandshakeFault=null, initialTabsFault=null}={}){
-  const fields={},calls=[],requests=[];
+  const fields={},calls=[],requests=[],notifications=[];
   class Option{constructor(text,value){Object.assign(this,{text,value});}}
   for(const [,id] of html.matchAll(/ id="([^"]+)"/g)){
     fields[id]={style:{},value:"",items:[],add(o){this.items.push(o);},
@@ -19,11 +19,15 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
   if(initialTabsFault!==null)faults.set("browser_tabs_list",[initialTabsFault]);
   const handshakeFaults=Array.isArray(initialHandshakeFault)?[...initialHandshakeFault]:initialHandshakeFault===null?[]:[initialHandshakeFault];
   const parent={postMessage(msg){
-    if(!msg.id)return;
+    if(!msg.id){notifications.push(msg.method);return;}
     requests.push(msg);
     if(msg.method==="ui/initialize"&&handshakeFaults.length){
       const code=handshakeFaults.shift();
       if(code==="silent")return;
+      if(code && typeof code==="object"){
+        receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,...code}});
+        return;
+      }
       receive({source:parent,data:{jsonrpc:"2.0",id:msg.id,error:{code:-32000,data:{status:code}}}});
       return;
     }
@@ -60,7 +64,7 @@ async function harness({active=false, image=true, fullscreen=true, initialStatus
   vm.runInNewContext(html.split("<script>")[1].split("</script>")[0],{window:{parent,addEventListener:(_,fn)=>{receive=fn;}},document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},Option,URL,setTimeout:(fn,ms)=>setTimeout(fn,ms===1500?0:ms===15000?5:ms),clearTimeout});
   const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
   await settle();
-  return {fields,calls,requests,settle,setBlocked:v=>{blocked=v;},countClicks:()=>sends,
+  return {fields,calls,requests,notifications,settle,setBlocked:v=>{blocked=v;},countClicks:()=>sends,
     fail:(name,...codes)=>faults.set(name,codes),expire:()=>{current="";},
     override:(name,value)=>overrides.set(name,value),
     notify:(method,params)=>receive({source:parent,data:{jsonrpc:"2.0",method,params}})};
@@ -286,4 +290,29 @@ test("silent initialization timeout is not automatically replayed",async()=>{
   assert.equal(h.requests.filter(x=>x.method==="ui/initialize").length,1);
   assert.equal(h.calls.length,0);assert.equal(f.reconnect.hidden,false);
   assert.equal(f.status.textContent,"Connexion indisponible");
+});
+
+test("incomplete initialization waits for explicit reconnect before notifying or reading",async()=>{
+  for(const reply of [{},{result:null},{result:{}},{result:{hostCapabilities:{}}},
+    {result:{hostCapabilities:{serverTools:true}}},{result:{hostCapabilities:{serverTools:[]}}}]){
+    const h=await harness({active:true,initialHandshakeFault:reply});
+    assert.equal(h.requests.length,1);
+    assert.deepEqual(h.notifications,[]);
+    assert.deepEqual(h.calls,[]);
+    assert.equal(h.fields.reconnect.hidden,false);
+    assert.equal(h.fields.reconnect.disabled,false);
+    await h.fields.reconnect.onclick();
+    await h.settle();
+    assert.deepEqual(h.notifications,["ui/notifications/initialized"]);
+    assert.deepEqual(h.calls.map(x=>x.name),["browser_session_status","browser_tabs_list","browser_screenshot"]);
+  }
+});
+
+test("malformed reply after a gateway failure ends automatic recovery",async()=>{
+  const h=await harness({initialHandshakeFault:[503,{result:null}]});
+  assert.equal(h.requests.length,2);
+  assert.deepEqual(h.notifications,[]);
+  assert.deepEqual(h.calls,[]);
+  assert.equal(h.fields.status.textContent,"Réponse de l’hôte invalide");
+  assert.equal(h.fields.reconnect.disabled,false);
 });
