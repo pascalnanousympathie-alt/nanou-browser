@@ -27,6 +27,10 @@ window.addEventListener('message',e=>{
    return;
  }
  const name=m.params.name;window.calls.push(name);
+ if(window.denyScroll&&name==='browser_scroll'){
+   e.source.postMessage({jsonrpc:'2.0',id:m.id,error:{code:-32000,data:{status:401}}},'*');
+   return;
+ }
  if(name==='browser_session_status'){
    const data={session_id:'fixture-session',url:'https://academy.example/',title:'Académie - fixture',closed:false};
    if(!m.params.arguments?.session_id)data.status='connected';
@@ -76,6 +80,19 @@ def test_browser_panel_layout_and_auto_attach():
             frame.locator("#scroll-down").click()
             expect(frame.locator("#status")).to_have_text("Hôte connecté")
             assert page.evaluate("window.calls") == ["browser_session_status","browser_tabs_list","browser_screenshot","browser_scroll","browser_tabs_list","browser_screenshot"]
+            page.evaluate("window.denyScroll=true")
+            frame.locator("#scroll-down").click()
+            expect(frame.locator("#status")).to_have_text("Autorisation requise")
+            expect(frame.locator("#shot")).to_be_hidden()
+            expect(frame.locator("#go")).to_be_disabled()
+            expect(frame.locator("#tabs-open")).to_be_disabled()
+            expect(frame.locator("#resume")).to_be_enabled()
+            frame.locator("#resume").click()
+            expect(frame.locator("#shot")).to_be_visible()
+            expect(frame.locator("#go")).to_be_enabled()
+            assert page.evaluate("window.calls.slice(6)") == [
+                "browser_scroll", "browser_session_status", "browser_tabs_list", "browser_screenshot"
+            ]
             print(f"Chromium panel {width}x{height}: PASS")
             page.close()
         page = browser.new_page(viewport={"width": 390, "height": 844})
