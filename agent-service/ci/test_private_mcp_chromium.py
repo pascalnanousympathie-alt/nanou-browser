@@ -44,6 +44,11 @@ class FixturePool(server.BrowserPool):
     async def _guard_route(self, route):
         await super()._guard_route(FixtureContinuation(route))
 
+    async def _profile_fetch_once(self, route):
+        # Only substitute the network fetch boundary. The production exact
+        # origin and public-host checks remain in the restored-context path.
+        await FixtureContinuation(route).continue_()
+
 
 def parse(response):
     assert response.status_code == 200, response.status_code
@@ -115,7 +120,8 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch, tmp_path):
             assert r.status_code == 202
             _, listed = rpc("tools/list")
             names = {t["name"] for t in listed["tools"]}
-            assert len(names) == 50
+            assert len(names) == 54
+            assert {"file_text_stats", "file_diff", "file_csv_profile", "file_json_profile"} <= names
             assert {"github_ci_status", "github_ci_runs", "github_ci_run",
                     "github_ci_jobs", "github_ci_artifacts"} <= names
             monkeypatch.delenv("NANOU_GITHUB_CI_READ_ENABLED", raising=False)
@@ -260,6 +266,26 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch, tmp_path):
             edited = call("file_replace", path="notes/demo.md", revision=appended["revision"], old="Extra line", new="Updated")
             line = call("file_read_lines", path="notes/demo.md", start_line=2, count=1)
             assert line["text"] == "Updated" and line["revision"] == edited["revision"]
+            assert call("file_text_stats", path="notes/demo.md")["lines"] == 2
+            difference = call("file_diff", path="archive/copy.md", other_path="notes/demo.md")
+            assert not difference["identical"] and not difference["truncated"]
+            call("file_create", path="report.csv", text="A,B\n1,")
+            assert call("file_csv_profile", path="report.csv")["empty_cells"] == 1
+            call("file_create", path="report.json", text='{"ok":true,"values":[1,null]}')
+            assert call("file_json_profile", path="report.json")["types"]["boolean"] == 1
+            # Deliberately close only our own synthetic Chromium instance while
+            # its handle still occupies the low-memory registry. A fresh create
+            # must recover capacity without replaying any action or old state.
+            lost = call("browser_session_create", url=ORIGIN+"/")["session_id"]
+            server.credential_approvals.approve(lost, "DEMO")
+            c.portal.call(pool._browser.close)
+            assert lost in pool._sessions
+            recovered = call("browser_session_create", url=ORIGIN+"/")["session_id"]
+            assert recovered != lost and lost not in pool._sessions
+            assert call("browser_session_status", session_id=lost)["status"] == "no_active_session"
+            assert not server.credential_approvals.consume(lost, "DEMO")
+            assert "Nanou private QA" in call("browser_snapshot", session_id=recovered)["text"]
+            assert call("browser_session_close", session_id=recovered)["closed"]
             # Existing session id cannot circumvent token revocation.
             monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "false")
             assert c.post("/mcp", headers=headers, json={}).status_code == 401
