@@ -1,6 +1,8 @@
 """Actual isolated PostgreSQL, restricted runtime, revision and encryption checks."""
 import os
-from concurrent.futures import ThreadPoolExecutor
+import shutil
+from multiprocessing import get_context
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import psycopg
 import pytest
 from cryptography.exceptions import InvalidTag
@@ -47,3 +49,59 @@ def test_postgres_profile_reopen_and_revocation():
     assert invoke("status") == {"profile": None}
     with pytest.raises(ValueError):
         invoke("load", profile_id=record["profile_id"])
+
+
+def _theme_roundtrip(phase):
+    """Each phase runs in a fresh Python process and an empty browser."""
+    from playwright.sync_api import sync_playwright
+
+    def invoke(operation, **args):
+        with psycopg.connect(os.environ["NANOU_TEST_PRIVATE_PROFILE_DSN"]) as conn:
+            PostgresProfileStore.verify_identity(conn)
+            return PostgresProfileStore.operate_connection(conn, KEY, OWNER, ORIGIN, operation, args)
+
+    # Only a synthetic theme preference is allowed in this fixture.
+    expected = {"cookies": [], "origins": [{"origin": ORIGIN, "localStorage": [
+        {"name": "theme", "value": "nanou-ci-blue"}]}]}
+    profile = invoke("status")["profile"]
+    if phase == "after_revoke":
+        assert profile is None
+        return
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=shutil.which("google-chrome") or shutil.which("chromium"),
+            headless=True)
+        try:
+            context = browser.new_context(service_workers="block")
+            context.route("**/*", lambda route: route.fulfill(
+                content_type="text/html", body="<title>Theme fixture</title>"
+            ) if route.request.url == ORIGIN + "/" else route.abort())
+            page = context.new_page()
+            page.goto(ORIGIN + "/")
+            read_theme = "() => localStorage.getItem('theme')"
+            assert page.evaluate(read_theme) is None
+            if phase == "save":
+                assert profile is None
+                page.evaluate("() => localStorage.setItem('theme', 'nanou-ci-blue')")
+                theme = page.evaluate(read_theme)
+                assert theme == "nanou-ci-blue"
+                data = {"cookies": [], "origins": [{"origin": ORIGIN, "localStorage": [
+                    {"name": "theme", "value": theme}]}]}
+                invoke("save", state=data, expected_profile_id=None, ttl_seconds=600)
+            else:
+                assert phase == "restore" and profile
+                saved = invoke("load", profile_id=profile["profile_id"])
+                assert saved == expected
+                theme = saved["origins"][0]["localStorage"][0]["value"]
+                page.evaluate("value => localStorage.setItem('theme', value)", theme)
+                page.reload()
+                assert page.evaluate(read_theme) == "nanou-ci-blue"
+                assert invoke("revoke", profile_id=profile["profile_id"]) == {"revoked": True}
+        finally:
+            browser.close()
+
+
+def test_chromium_theme_across_process_restart():
+    for phase in ("save", "restore", "after_revoke"):
+        with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
+            pool.submit(_theme_roundtrip, phase).result(timeout=60)
