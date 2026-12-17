@@ -106,6 +106,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
         self.close_connection = True
 
+    def do_GET(self):
+        if self.path != "/v1/status":
+            return self.reply(404, {"error": "Unknown endpoint."})
+        auth = self.headers.get_all("Authorization", [])
+        if len(auth) != 1 or not authorized(self.server.settings, auth[0]):
+            return self.reply(401, {"error": "Unauthorized."})
+        if (self.headers.get_all("Content-Length", []) not in ([], ["0"])
+                or self.headers.get_all("Transfer-Encoding")):
+            return self.reply(400, {"error": "Invalid status request framing."})
+        # This endpoint never invokes the runner or reveals reviewed digests.
+        return self.reply(200, {"status": "gateway_authenticated",
+                                "protocol": "nanou-reviewed-worker-v1"})
+
     def do_POST(self):
         if self.path != "/v1/execute":
             return self.reply(404, {"error": "Unknown endpoint."})

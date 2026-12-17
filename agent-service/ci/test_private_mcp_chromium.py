@@ -5,7 +5,9 @@ to the fixture origin is intercepted and fulfilled, never sent to a third party.
 No user credentials, real forms, production data, or external writes.
 """
 import json
+import os
 from base64 import b64decode
+from profile_vault import LocalProfileVault
 from urllib.parse import urlsplit
 
 from starlette.testclient import TestClient
@@ -18,7 +20,9 @@ HTML = """<!doctype html><title>Nanou private QA</title>
 <body><h1>Nanou private QA</h1><label for="demo">Demo field</label>
 <input id="demo"><button id="demo-button" type="button"
 onclick="document.querySelector('#status').textContent='Clicked successfully'">
-Demo button</button><p id="status">Ready</p></body>"""
+Demo button</button><p id="status">Ready</p>
+<button id="remember" type="button" onclick="document.cookie='demo_profile=synthetic; Secure; SameSite=Lax; Path=/'; localStorage.setItem('demo_profile','synthetic');document.querySelector('#profile').textContent='Demo profile active'">Remember demo</button>
+<p id="profile">No demo profile</p><script>if(document.cookie.includes('demo_profile=synthetic') && localStorage.getItem('demo_profile')==='synthetic')document.querySelector('#profile').textContent='Demo profile active';</script></body>"""
 
 
 class FixtureContinuation:
@@ -40,6 +44,11 @@ class FixturePool(server.BrowserPool):
     async def _guard_route(self, route):
         await super()._guard_route(FixtureContinuation(route))
 
+    async def _profile_fetch_once(self, route):
+        # Only substitute the network fetch boundary. The production exact
+        # origin and public-host checks remain in the restored-context path.
+        await FixtureContinuation(route).continue_()
+
 
 def parse(response):
     assert response.status_code == 200, response.status_code
@@ -51,7 +60,7 @@ def parse(response):
     return response.json()
 
 
-def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
+def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch, tmp_path):
     monkeypatch.setenv("NANOU_AGENT_API_KEY", OWNER)
     monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "true")
     monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN", KEY)
@@ -111,7 +120,14 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             assert r.status_code == 202
             _, listed = rpc("tools/list")
             names = {t["name"] for t in listed["tools"]}
-            assert len(names) == 45
+            assert len(names) == 54
+            assert {"file_text_stats", "file_diff", "file_csv_profile", "file_json_profile"} <= names
+            assert {"github_ci_status", "github_ci_runs", "github_ci_run",
+                    "github_ci_jobs", "github_ci_artifacts"} <= names
+            monkeypatch.delenv("NANOU_GITHUB_CI_READ_ENABLED", raising=False)
+            assert call("github_ci_status")["status"] == "disabled"
+            _, ci_disabled = rpc("tools/call", {"name": "github_ci_runs", "arguments": {}})
+            assert "error" in ci_disabled["structuredContent"]
             assert "worker_execute_reviewed_python" in names
             assert {"file_append", "file_replace", "file_read_lines"} <= names
             assert "worker_execution_status" in names
@@ -149,11 +165,33 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
                 _, refused = rpc("tools/call", {"name": name, "arguments": arguments})
                 assert "Low-memory profile" in refused["structuredContent"]["error"]
             assert opened["title"] == "Nanou private QA"
+            resumed = call("browser_open_ui")
+            assert resumed["session_id"] == sid and resumed["status"] == "connected"
+            assert call("browser_session_status", session_id=sid)["closed"] is False
+            assert call("browser_tabs_list", session_id=sid)["tabs"][0]["url"] == ORIGIN + "/"
             assert "Nanou private QA" in call("browser_snapshot", session_id=sid)["text"]
             assert call("browser_fill", session_id=sid, target="css:#demo",
                         value="synthetic value")["filled"]
             call("browser_click", session_id=sid, target="css:#demo-button")
             assert "Clicked successfully" in call("browser_snapshot", session_id=sid)["text"]
+            # Independent MCP client handshake with the same private credential.
+            # Browser context lives in the server pool, not the transport ID.
+            old_transport = headers.pop("Mcp-Session-Id", None)
+            initial, fresh = rpc("initialize", {
+                "protocolVersion": "2025-03-26", "capabilities": {},
+                "clientInfo": {"name": "private-ci-reconnect", "version": "1"},
+            })
+            new_transport = initial.headers.get("mcp-session-id")
+            assert old_transport and new_transport and old_transport != new_transport
+            headers["Mcp-Session-Id"] = new_transport
+            headers["MCP-Protocol-Version"] = fresh["protocolVersion"]
+            assert c.post("/mcp", headers=headers, json={
+                "jsonrpc": "2.0", "method": "notifications/initialized",
+            }).status_code == 202
+            assert call("browser_session_status")["session_id"] == sid
+            assert "Clicked successfully" in call("browser_snapshot", session_id=sid)["text"]
+            assert c.post("/mcp", headers={k:v for k,v in headers.items() if k!="Authorization"},
+                          json={}).status_code == 401
             first = call("browser_tabs_list", session_id=sid)["tabs"][0]["tab_id"]
             second = call("browser_tab_create", session_id=sid, url=ORIGIN + "/second")["tab_id"]
             assert len(call("browser_tabs_list", session_id=sid)["tabs"]) == 2
@@ -165,7 +203,46 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             assert any(item.get("type") == "image" and
                        b64decode(item["data"]).startswith(b"\x89PNG\r\n\x1a\n") for item in image)
             assert call("browser_tab_close", session_id=sid, tab_id=second)["closed"]
+            # Actual Chromium capture/restore through owner-only HTTP; use the
+            # existing encrypted local profile vault for this synthetic fixture.
+            private_dir = tmp_path / "profile-qa"
+            private_dir.mkdir(mode=0o700)
+            vault = LocalProfileVault((private_dir / "profile.sqlite3").resolve(), os.urandom(32), "qa")
+            class FixtureProfileStore:
+                origin = ORIGIN
+                def invoke(self, operation, args):
+                    if operation == "status":
+                        rows = vault.list_metadata("qa-owner")
+                        return {"profile": rows[0] if rows else None}
+                    if operation == "save":
+                        assert args["expected_profile_id"] is None
+                        return {"profile": vault.save_approved("qa-owner", ORIGIN, args["state"], args["ttl_seconds"])}
+                    if operation == "load":
+                        return vault.load_approved("qa-owner", args["profile_id"], ORIGIN)
+                    if operation == "revoke":
+                        return {"revoked": vault.revoke("qa-owner", args["profile_id"])}
+                    raise ValueError("Unexpected operation")
+            monkeypatch.setattr(server.PostgresProfileStore, "from_environment", lambda: FixtureProfileStore())
+            owner_headers = {"Authorization": "Bearer " + OWNER}
+            call("browser_click", session_id=sid, target="css:#remember")
+            assert "Demo profile active" in call("browser_snapshot", session_id=sid)["text"]
+            assert c.post("/api/profile/save", headers=headers, json={}).status_code == 401
+            saved = c.post("/api/profile/save", headers=owner_headers,
+                           json={"session_id": sid, "expected_profile_id": None, "ttl_seconds": 3600})
+            assert saved.status_code == 200, saved.status_code
+            profile_id = saved.json()["profile"]["profile_id"]
+            assert "synthetic" not in saved.text
+            assert c.post("/api/profile/restore", headers=headers, json={"profile_id": profile_id}).status_code == 401
+            # A restore must not evict the current browser context.
+            assert c.post("/api/profile/restore", headers=owner_headers, json={"profile_id": profile_id}).status_code == 409
             assert call("browser_session_close", session_id=sid)["closed"]
+            restored = c.post("/api/profile/restore", headers=owner_headers, json={"profile_id": profile_id})
+            assert restored.status_code == 200, restored.status_code
+            fresh_id = restored.json()["session_id"]
+            assert fresh_id != sid
+            assert "Demo profile active" in call("browser_snapshot", session_id=fresh_id)["text"]
+            assert call("browser_session_close", session_id=fresh_id)["closed"]
+            assert c.post("/api/profile/revoke", headers=owner_headers, json={"profile_id": profile_id}).json() == {"revoked": True}
             # Disabled tools remain visible but cannot access files.
             _, disabled = rpc("tools/call", {"name": "file_list", "arguments": {}})
             assert "error" in disabled["structuredContent"]
@@ -189,6 +266,26 @@ def test_private_mcp_chromium_real_tab_and_form_flow(monkeypatch):
             edited = call("file_replace", path="notes/demo.md", revision=appended["revision"], old="Extra line", new="Updated")
             line = call("file_read_lines", path="notes/demo.md", start_line=2, count=1)
             assert line["text"] == "Updated" and line["revision"] == edited["revision"]
+            assert call("file_text_stats", path="notes/demo.md")["lines"] == 2
+            difference = call("file_diff", path="archive/copy.md", other_path="notes/demo.md")
+            assert not difference["identical"] and not difference["truncated"]
+            call("file_create", path="report.csv", text="A,B\n1,")
+            assert call("file_csv_profile", path="report.csv")["empty_cells"] == 1
+            call("file_create", path="report.json", text='{"ok":true,"values":[1,null]}')
+            assert call("file_json_profile", path="report.json")["types"]["boolean"] == 1
+            # Deliberately close only our own synthetic Chromium instance while
+            # its handle still occupies the low-memory registry. A fresh create
+            # must recover capacity without replaying any action or old state.
+            lost = call("browser_session_create", url=ORIGIN+"/")["session_id"]
+            server.credential_approvals.approve(lost, "DEMO")
+            c.portal.call(pool._browser.close)
+            assert lost in pool._sessions
+            recovered = call("browser_session_create", url=ORIGIN+"/")["session_id"]
+            assert recovered != lost and lost not in pool._sessions
+            assert call("browser_session_status", session_id=lost)["status"] == "no_active_session"
+            assert not server.credential_approvals.consume(lost, "DEMO")
+            assert "Nanou private QA" in call("browser_snapshot", session_id=recovered)["text"]
+            assert call("browser_session_close", session_id=recovered)["closed"]
             # Existing session id cannot circumvent token revocation.
             monkeypatch.setenv("NANOU_PRIVATE_MCP_TOKEN_ENABLED", "false")
             assert c.post("/mcp", headers=headers, json={}).status_code == 401
