@@ -12,7 +12,13 @@ import psycopg
 from commercial_store import SandboxLedger, account_id
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from preprod_storage import ScopedProfileLedger, check_connection, connection_options
+from preprod_storage import (
+    EndpointMismatch,
+    IdentityMismatch,
+    ScopedProfileLedger,
+    check_connection,
+    connection_options,
+)
 from profile_consent import ProfileConsentRegistry
 from profile_vault import _serialize_state
 from public_browser_pool import PublicBrowserPool
@@ -140,9 +146,31 @@ async def restore(state):
 
 
 def database(env):
-    with psycopg.connect(**connection_options(env)) as conn:
-        check_connection(conn)
-        require(conn.execute("SELECT count(*) FROM sandbox_encrypted_profiles").fetchone()[0] == 0)
+    """Only return constant stage names. Never return connection or driver text."""
+    try:
+        opts = connection_options(env)
+    except EndpointMismatch:
+        return "endpoint"
+    except IdentityMismatch:
+        return "identity"
+    except ValueError:
+        return "format"
+    stage = "connect"
+    try:
+        with psycopg.connect(**opts) as conn:
+            stage = "transport"
+            require(conn.pgconn.ssl_in_use)
+            stage = "roles"
+            check_connection(conn)
+            stage = "visibility"
+            require(conn.execute("SELECT count(*) FROM sandbox_encrypted_profiles").fetchone()[0] == 0)
+    except psycopg.errors.ConnectionTimeout:
+        return "timeout"
+    except psycopg.errors.InvalidPassword:
+        return "authentication"
+    except Exception:  # noqa: BLE001 - host, diagnosis and exception details stay private
+        return stage
+    return "verified"
 
 
 def durable_stores(env):
@@ -201,11 +229,9 @@ async def checks(result, env):
     configured = bool(env.get("NANOU_QA_DATABASE_URL"))
     if configured:
         result["tls_role"] = "running"
-        try:
-            await asyncio.to_thread(database, env)
-            result["tls_role"] = "pass"
-        except Exception:  # noqa: BLE001 - never expose driver or browser diagnostics
-            result["tls_role"] = "fail"
+        stage = await asyncio.to_thread(database, env)
+        result["tls_role"] = "pass" if stage == "verified" else "fail"
+        result["database_check"] = stage
     state = await browsers(result)
     result["encrypted_roundtrip"] = "running"
     with TemporaryDirectory() as folder:

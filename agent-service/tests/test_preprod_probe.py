@@ -55,8 +55,16 @@ def configuration(host=HOST, db=DATABASE, user=ROLE, suffix="sslmode=require"):
 
 def test_tls_is_mandatory_and_bound_to_sandbox():
     params = connection_options(configuration())
-    assert params["sslmode"] == "verify-full" and params["sslrootcert"] == "system"
+    assert params["sslmode"] == "verify-full" and params["sslrootcert"] == storage.TRUST_ROOTS
+    assert storage.TRUST_ROOTS in {"system", "/etc/ssl/certs/ca-certificates.crt"}
     assert params["channel_binding"] == "require"
+    wrapped = configuration()
+    wrapped["NANOU_QA_DATABASE_URL"] = "psql '" + wrapped["NANOU_QA_DATABASE_URL"] + "'\n"
+    assert connection_options(wrapped) == params
+    wrapped["NANOU_QA_DATABASE_URL"] += "echo invalid"
+    assert probe.database(wrapped) == "format"
+    assert probe.database(configuration(user="postgres")) == "identity"
+    assert probe.database(configuration(host="ep-other.qa.neon.tech")) == "endpoint"
     for cfg in [
         {}, configuration(host="ep-other.qa.neon.tech"), configuration(user="nanou_profile_runtime"),
         configuration(user="nanou_preprod_profiles"),
@@ -70,6 +78,14 @@ def test_tls_is_mandatory_and_bound_to_sandbox():
             connection_options(cfg)
     with pytest.raises(ValueError, match="TLS required"):
         check_connection(SimpleNamespace(pgconn=SimpleNamespace(ssl_in_use=False)))
+
+
+def test_connection_failure_is_only_a_fixed_label(monkeypatch):
+    def fail(**kwargs):
+        raise probe.psycopg.OperationalError("synthetic private error")
+
+    monkeypatch.setattr(probe.psycopg, "connect", fail)
+    assert probe.database(configuration()) == "connect"
 
 
 def test_no_remote_triggers_no_owner_routes_and_no_error_disclosure(monkeypatch):

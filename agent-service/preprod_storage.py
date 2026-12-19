@@ -17,6 +17,10 @@ PROFILE_ROLE = "nanou_preprod_profiles"
 # no stateful connection is ever returned to another account.
 CONNECTION_LIMIT = 4
 _slots = BoundedSemaphore(CONNECTION_LIMIT)
+# The QA image is Ubuntu. Bundled libpq/OpenSSL may use a different default
+# trust directory. Pin the image's distribution CA bundle when present.
+_CA_FILE = "/etc/ssl/certs/ca-certificates.crt"
+TRUST_ROOTS = _CA_FILE if os.path.isfile(_CA_FILE) else "system"
 
 
 @contextmanager
@@ -33,22 +37,38 @@ def connection_options(env):
     """Use only the pinned direct Neon hostname and the preprovisioned role."""
     try:
         host = env["NANOU_QA_DB_HOST"]
-        dsn = env["NANOU_QA_DATABASE_URL"]
+        dsn = env["NANOU_QA_DATABASE_URL"].strip()
+        # A console can copy the psql example rather than the raw URI.
+        # Only unwrap a single quoted URI. Never evaluate shell syntax.
+        wrapped = re.fullmatch(r"psql '([^'\r\n]+)'", dsn)
+        if wrapped:
+            dsn = wrapped.group(1)
         if (not re.fullmatch(r"ep-[a-z0-9-]+\.[a-z0-9.-]+\.neon\.tech", host)
                 or not dsn.startswith(("postgres://", "postgresql://")) or len(dsn) > 4096):
             raise ValueError
         cfg = conninfo_to_dict(dsn)
         if (set(cfg) - {"host", "user", "password", "dbname", "port", "sslmode", "channel_binding",
-                        "sslrootcert"} or cfg.get("host") != host or cfg.get("port", "5432") != "5432"
-                or cfg.get("dbname") != DATABASE or cfg.get("user") != ROLE or not cfg.get("password")
+                        "sslrootcert"} or cfg.get("port", "5432") != "5432"
                 or cfg.get("sslmode") not in ("require", "verify-full")
                 or cfg.get("sslrootcert", "system") != "system"
                 or cfg.get("channel_binding", "require") != "require"):
             raise ValueError
-        return dict(cfg, sslmode="verify-full", sslrootcert="system", channel_binding="require",
-                    port=5432, connect_timeout=8, application_name="nanou-isolation-check")
     except (KeyError, TypeError, ValueError, psycopg.Error):
         raise ValueError("Dedicated TLS connection required.") from None
+    if cfg.get("host") != host:
+        raise EndpointMismatch("Dedicated TLS connection required.")
+    if cfg.get("dbname") != DATABASE or cfg.get("user") != ROLE or not cfg.get("password"):
+        raise IdentityMismatch("Dedicated TLS connection required.")
+    return dict(cfg, sslmode="verify-full", sslrootcert=TRUST_ROOTS, channel_binding="require",
+                port=5432, connect_timeout=12, application_name="nanou-isolation-check")
+
+
+class EndpointMismatch(ValueError):
+    pass
+
+
+class IdentityMismatch(ValueError):
+    pass
 
 
 def check_connection(conn):
