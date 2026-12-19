@@ -37,6 +37,9 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
 MAX_FORM = 8192
+LOGIN_IDLE_SECONDS = 600
+LOGIN_MAX_SECONDS = 3600
+_DEFAULT_LIFETIME = object()
 
 
 @dataclass
@@ -44,6 +47,7 @@ class _HumanSession:
     ctx: TenantContext
     csrf: str
     expires: float
+    absolute_expiry: float
 
 
 class HumanSessions:
@@ -57,15 +61,20 @@ class HumanSessions:
     def _digest(token):
         return hashlib.sha256(token.encode("ascii")).hexdigest()
 
-    def attach_after_verified_login(self, response, ctx, *, ttl_seconds=600):
+    def attach_after_verified_login(self, response, ctx, *, ttl_seconds=_DEFAULT_LIFETIME):
         """Only call after separately verified, interactive human authentication.
 
         The trusted callback must map an immutable verified identity to ctx,
         never accept a subject from the user or use an MCP access token.
         """
         if (PRINCIPAL.get() is not None or not isinstance(ctx, TenantContext)
-                or type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 900):
+                or (ttl_seconds is not _DEFAULT_LIFETIME and
+                    (type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 900))):
             raise ValueError("Independent human authentication required.")
+        # Preserve any explicit fixed lifetime. Otherwise allow ten minutes
+        # of inactivity and at most one hour per independent human login.
+        lifetime = LOGIN_MAX_SECONDS if ttl_seconds is _DEFAULT_LIFETIME else ttl_seconds
+        idle = LOGIN_IDLE_SECONDS if ttl_seconds is _DEFAULT_LIFETIME else ttl_seconds
         token = secrets.token_urlsafe(32)
         now = time.monotonic()
         with self._lock:
@@ -74,9 +83,20 @@ class HumanSessions:
             if len(self._sessions) >= 32:
                 raise ValueError("Human session capacity reached.")
             self._sessions[self._digest(token)] = _HumanSession(
-                ctx, secrets.token_urlsafe(32), now + ttl_seconds)
+                ctx, secrets.token_urlsafe(32), now + idle, now + lifetime)
         response.set_cookie(COOKIE, token, secure=True, httponly=True,
-                            samesite="strict", path="/", max_age=ttl_seconds)
+                            samesite="strict", path="/", max_age=lifetime)
+
+    def live_until(self, session, *, active=False):
+        """Only verified, deliberate actions can prolong a current login."""
+        with self._lock:
+            now = time.monotonic()
+            if (PRINCIPAL.get() is not None or session.expires <= now
+                    or not any(v is session for v in self._sessions.values())):
+                raise ValueError("Independent human login required.")
+            if active:
+                session.expires = min(session.absolute_expiry, max(session.expires, now + LOGIN_IDLE_SECONDS))
+            return session.expires
 
     def get(self, request):
         if PRINCIPAL.get() is not None or request.headers.get("authorization") is not None:
@@ -190,6 +210,14 @@ def create_human_console(runtime, store, sessions, *, console_origin, demo_origi
         elif sid and lease:
             fields = {"session_id": sid, "lease_id": lease}
             parts.append("<p>Manual control active. MCP inspection and actions are blocked.</p>")
+            offset = time.time() - time.monotonic()
+            deadline = time.strftime("%H:%M:%S UTC", time.gmtime(offset + current["manual_until"]))
+            login_end = time.strftime("%H:%M:%S UTC", time.gmtime(offset + session.absolute_expiry))
+            parts.append("<p>Manual control ends at " + deadline +
+                         ". Click, type, send a key or choose Continue to keep working. "
+                         "Refreshing the screen does not extend control. "
+                         "Sign in again by " + login_end + ".</p>")
+            parts.append(_button_form(csrf, "continue", "Continue manual control", fields))
             if frame is not None:
                 parts.append('<img alt="Private synthetic browser frame" src="data:image/png;base64,' +
                              base64.b64encode(frame).decode("ascii") + '">')
@@ -248,6 +276,7 @@ def create_human_console(runtime, store, sessions, *, console_origin, demo_origi
                 return _plain("Consent form rejected.", 403)
             fields = {
                 "takeover": {"session_id", "confirm"},
+                "continue": {"session_id", "lease_id"},
                 "frame": {"session_id", "lease_id"},
                 "click": {"session_id", "lease_id", "x", "y"},
                 "text": {"session_id", "lease_id", "value"},
@@ -267,13 +296,21 @@ def create_human_console(runtime, store, sessions, *, console_origin, demo_origi
             sid, lease = data.get("session_id"), data.get("lease_id")
             frame = None
             notice = "Action completed."
+
+            def login_deadline(*, active=False):
+                return sessions.live_until(session, active=active)
+
             if verb == "takeover":
-                await runtime.begin_manual(ctx, sid)
+                await runtime.begin_manual(ctx, sid, login_deadline=login_deadline)
+            elif verb == "continue":
+                await runtime.continue_manual(ctx, sid, lease, login_deadline)
+                notice = "Manual control continued."
             elif verb == "frame":
                 frame = await runtime.human_frame(ctx, sid, lease)
             elif verb in ("click", "text", "key"):
                 value = (int(data["x"]), int(data["y"])) if verb == "click" else data["value"]
-                await runtime.human_input(ctx, sid, lease, verb, value)
+                await runtime.human_input(ctx, sid, lease, verb, value,
+                                          login_deadline=login_deadline)
             elif verb == "save":
                 await runtime.human_save(ctx, sid, lease, demo_origin, store)
                 notice = "Encrypted test profile saved."
@@ -281,7 +318,8 @@ def create_human_console(runtime, store, sessions, *, console_origin, demo_origi
                 result = await runtime.end_manual(ctx, sid, lease)
                 notice = "Browser closed." if result["closed"] else "Cleanup pending."
             elif verb == "restore":
-                await runtime.human_restore(ctx, data["profile_id"], demo_origin, store)
+                await runtime.human_restore(ctx, data["profile_id"], demo_origin, store,
+                                            login_deadline=login_deadline)
                 notice = "Test profile restored into private manual control."
             elif verb == "revoke":
                 if not await asyncio.to_thread(store.revoke, ctx, _resource(data["profile_id"])):

@@ -87,9 +87,12 @@ class LocalConnectorRegistry:
             allowed = self._routes[connector]
             if name == "connector_tools_list":
                 return {"connector": connector, "tools": [
-                    {"name": tool, "arguments": {k: t.__name__ for k, t in schema.items()}}
+                    {"name": tool, "arguments": {k: t.__name__ for k, t in schema.items()},
+                     **({"optional": ["session_id"]} if tool == "browser_session_status" else {})}
                     for tool, schema in sorted(allowed.items())]}
             tool, values = args["tool"], args["arguments"]
+            if connector == "browser" and tool == "browser_session_status" and values == {}:
+                values = {"session_id": ""}
             if (not isinstance(tool, str) or tool not in allowed
                     or not isinstance(values, dict) or set(values) != set(allowed[tool])):
                 raise ValueError("Invalid connector tool or arguments.")

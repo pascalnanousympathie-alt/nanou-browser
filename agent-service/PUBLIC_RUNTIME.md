@@ -43,6 +43,22 @@ or missing ownership binding prevents recovery. A worker restart still ends
 the live browser. Recovery never imports cookies or opens a billable session.
 The unauthenticated GET or HEAD `/healthz` checks process liveness only.
 
+### Staying connected during manual control
+
+The optional local browser connector also accepts an empty argument object
+for `browser_session_status`. Manual control remains separate from MCP.
+In the synthetic human console, a successful click, keystroke, text entry
+or **Continue manual control** renews the current three-minute idle window.
+The console displays the control deadline and the latest time for another
+independent login. Loading a page, fetching a frame and calling MCP never
+renew human control. Expiry closes the browser without releasing it to AI.
+
+The default console login expires after ten minutes of inactivity or one
+hour total, whichever comes first. Starting, restoring or continuing manual
+control counts as activity. The trusted callback can still request a fixed
+shorter lifetime. A renewal cannot exceed that lifetime or revive a revoked
+or expired login. These timers do not change Auth0 or third-party logins.
+
 ## Browser dispatch and quota
 
 The new sandbox registers exactly eight existing browser tools: session create,

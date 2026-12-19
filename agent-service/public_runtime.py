@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import time
 from typing import Any, Callable
@@ -33,6 +33,7 @@ OPERATIONS = {
 }
 PUBLIC_TOOLS = frozenset(OPERATIONS) | {"browser_session_create", "browser_session_close"}
 MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
+MANUAL_IDLE_SECONDS = 180
 
 
 @dataclass
@@ -242,7 +243,18 @@ class PublicSandboxRuntime:
                 return {"error": "Screenshot unavailable or exceeds sandbox limit."}
         return result
 
-    async def begin_manual(self, ctx: TenantContext, session_id: str, *, ttl_seconds: int = 180):
+    @staticmethod
+    def _manual_grant(ctx, session_id, ttl_seconds, login_deadline):
+        lease = ManualLease.create(ctx.account, session_id, ttl_seconds)
+        if login_deadline is None:
+            return lease
+        deadline = min(lease.expires_monotonic, login_deadline(active=True))
+        if deadline <= time.monotonic():
+            raise AccessDenied("Independent human login required.")
+        return replace(lease, expires_monotonic=deadline)
+
+    async def begin_manual(self, ctx: TenantContext, session_id: str, *, ttl_seconds: int = MANUAL_IDLE_SECONDS,
+                           login_deadline=None):
         """Server-internal. Caller MUST independently verify human consent.
 
         Not mounted as an MCP/REST endpoint. Uses the same account lock as dispatch
@@ -256,10 +268,11 @@ class PublicSandboxRuntime:
             if slot is None or slot.quarantined or slot.manual is not None or slot.session_id != session_id:
                 raise AccessDenied("Resource unavailable.")
             await asyncio.to_thread(self.gate.require, ctx, "session", session_id)
-            slot.manual = ManualLease.create(ctx.account, session_id, ttl_seconds)
+            slot.manual = self._manual_grant(ctx, session_id, ttl_seconds, login_deadline)
             slot.last_used = time.monotonic()
             return {"lease_id": slot.manual.lease_id, "session_id": session_id,
-                    "expires_in_seconds": ttl_seconds}
+                    "expires_in_seconds": (ttl_seconds if login_deadline is None
+                                           else max(0, int(slot.manual.expires_monotonic - slot.last_used)))}
 
     async def end_manual(self, ctx: TenantContext, session_id: str, lease_id: str):
         """Server-internal. Destroy the context instead of returning it to AI.
@@ -304,7 +317,8 @@ class PublicSandboxRuntime:
             if slot is None:
                 return {}
             return {"session_id": slot.session_id, "quarantined": slot.quarantined,
-                    "lease_id": slot.manual.lease_id if slot.manual else None}
+                    "lease_id": slot.manual.lease_id if slot.manual else None,
+                    "manual_until": slot.manual.expires_monotonic if slot.manual else None}
 
     async def human_frame(self, ctx, session_id, lease_id):
         self._require_human(ctx)
@@ -317,7 +331,24 @@ class PublicSandboxRuntime:
                 raise AccessDenied("Frame unavailable.")
             return frame
 
-    async def human_input(self, ctx, session_id, lease_id, action, value):
+    @staticmethod
+    def _continue(slot, login_deadline):
+        # The trusted human console supplies the deadline. Neither the HTTP
+        # form nor MCP can choose a duration or renew a terminated lease.
+        if slot.manual.expired():
+            raise AccessDenied("Manual session expired.")
+        deadline = min(time.monotonic() + MANUAL_IDLE_SECONDS, login_deadline(active=True))
+        if deadline <= time.monotonic() or slot.manual.expired():
+            raise AccessDenied("Manual session expired.")
+        slot.manual = replace(slot.manual, expires_monotonic=deadline)
+
+    async def continue_manual(self, ctx, session_id, lease_id, login_deadline):
+        self._require_human(ctx)
+        async with self._turn(ctx.account):
+            slot = await self._human_slot(ctx, session_id, lease_id)
+            self._continue(slot, login_deadline)
+
+    async def human_input(self, ctx, session_id, lease_id, action, value, *, login_deadline=None):
         self._require_human(ctx)
         if action == "click":
             valid = (isinstance(value, tuple) and len(value) == 2
@@ -336,9 +367,13 @@ class PublicSandboxRuntime:
             slot = await self._human_slot(ctx, session_id, lease_id)
             # Human demo actions are bounded by the lease and serialized.
             # No model-visible input value or returned page content.
+            if login_deadline is not None:
+                login_deadline()
             await asyncio.wait_for(slot.pool.demo_input(session_id, action, value), timeout=8)
             if slot.manual.expired():
                 raise AccessDenied("Manual session expired.")
+            if login_deadline is not None:
+                self._continue(slot, login_deadline)
 
     def _check_profile_store(self, store):
         from public_profile_store import SandboxProfileStore
@@ -359,7 +394,7 @@ class PublicSandboxRuntime:
             return await asyncio.to_thread(store.save_approved, ctx, origin, state,
                                            session_id=session_id, permit_id=permit)
 
-    async def human_restore(self, ctx, profile_id, origin, store):
+    async def human_restore(self, ctx, profile_id, origin, store, *, login_deadline=None):
         self._require_human(ctx)
         self._check_profile_store(store)
         profile_id = _resource(profile_id)
@@ -367,6 +402,8 @@ class PublicSandboxRuntime:
             if ctx.account in self._slots:
                 raise AccessDenied("Close your existing session before restoring.")
             async with self._reserve(ctx.account):
+                if login_deadline is not None:
+                    login_deadline()
                 permit = store.consent.issue_after_human_confirmation(ctx, "restore", origin, profile_id)
                 state = await asyncio.to_thread(store.load_approved, ctx, profile_id, origin, permit_id=permit)
                 await asyncio.to_thread(self.gate.authorize, ctx, "browser_session_create",
@@ -377,7 +414,7 @@ class PublicSandboxRuntime:
                 session = await asyncio.wait_for(slot.pool.restore_demo(origin, state), timeout=40)
                 slot.session_id = _resource(session.session_id)
                 await asyncio.to_thread(self.gate.bind_created, ctx, "session", slot.session_id)
-                slot.manual = ManualLease.create(ctx.account, slot.session_id, 180)
+                slot.manual = self._manual_grant(ctx, slot.session_id, MANUAL_IDLE_SECONDS, login_deadline)
                 slot.last_used = time.monotonic()
                 return {"session_id": slot.session_id, "lease_id": slot.manual.lease_id}
             except BaseException:

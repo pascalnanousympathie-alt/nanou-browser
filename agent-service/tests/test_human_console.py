@@ -69,10 +69,10 @@ def context(subject):
     return TenantContext(account_id(CONFIG.issuer, subject))
 
 
-def human_login(env, c, subject):
+def human_login(env, c, subject, **options):
     # Simulate the trusted human-auth callback; there is no public issuance route.
     response = PlainTextResponse("synthetic callback")
-    env.sessions.attach_after_verified_login(response, context(subject))
+    env.sessions.attach_after_verified_login(response, context(subject), **options)
     header = response.headers["set-cookie"]
     assert "Secure" in header and "HttpOnly" in header and "SameSite=strict" in header
     assert "Path=/" in header and "Domain=" not in header
@@ -191,3 +191,114 @@ def test_synthetic_browser_adapter_requires_explicit_single_origin():
     assert pool.human_demo_origin is None
     enabled = PublicBrowserPool(frozenset({DEMO}), human_demo_origin=DEMO)
     assert enabled.human_demo_origin == DEMO
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    # Do not advance the event loop, cookies or real JWT validation.
+    import time
+    import human_console
+    import public_runtime
+    import manual_control
+    clock = SimpleNamespace(now=1000, time=time.time, gmtime=time.gmtime, strftime=time.strftime)
+    clock.monotonic = lambda: clock.now
+    for module in (human_console, public_runtime, manual_control):
+        monkeypatch.setattr(module, "time", clock)
+    return clock
+
+
+def test_deliberate_activity_keeps_control_without_a_second_login(env, keys, clock):
+    token = issue(keys)
+    with TestClient(env.app, base_url=MCP_ORIGIN) as c:
+        sid = call(c, token, "browser_session_create", url=DEMO + "/")["session_id"]
+        human_login(env, c, "user-a")
+        page = post(c, c.get(HUMAN + "/human"), "takeover", session_id=sid, confirm="yes")
+        ref = {"session_id": sid, "lease_id": field(page, "lease_id")}
+        assert "Continue manual control" in page.text and "Manual control ends at" in page.text
+        slot = env.runtime._slots[context("user-a").account]
+        session, = env.sessions._sessions.values()
+        assert slot.manual.expires_monotonic == 1180 and session.expires == 1600
+        for verb, extra in [
+            ("click", {"x": "1", "y": "2"}),
+            ("text", {"value": "test activity"}),
+            ("key", {"value": "Tab"}),
+            ("continue", {}),
+        ]:
+            clock.now += 160
+            page = post(c, page, verb, **ref, **extra)
+            assert page.status_code == 200 and field(page, "lease_id") == ref["lease_id"]
+            assert slot.manual.expires_monotonic == clock.now + 180
+            assert session.expires == clock.now + 600
+        assert clock.now > 1600
+        assert "error" in call(c, token, "browser_session_status")
+        assert "error" in call(c, token, "browser_snapshot", session_id=sid)
+        assert len(env.pools) == 1 and not env.pools[0].closed
+        while clock.now < 4540:
+            clock.now = min(4540, clock.now + 150)
+            page = post(c, page, "continue", **ref)
+            assert page.status_code == 200
+        assert session.expires == session.absolute_expiry == 4600
+        assert slot.manual.expires_monotonic == 4600
+        clock.now = 4600
+        assert post(c, page, "continue", **ref).status_code == 401
+        assert call(c, token, "browser_session_status") == {"status": "no_active_session"}
+        assert env.pools[0].closed
+
+
+def test_no_background_invalid_replayed_or_post_expiry_renewal(env, keys, clock):
+    token = issue(keys)
+    with TestClient(env.app, base_url=MCP_ORIGIN) as c:
+        sid = call(c, token, "browser_session_create", url=DEMO + "/")["session_id"]
+        human_login(env, c, "user-a")
+        page = post(c, c.get(HUMAN + "/human"), "takeover", session_id=sid, confirm="yes")
+        ref = {"session_id": sid, "lease_id": field(page, "lease_id")}
+        session, = env.sessions._sessions.values()
+        slot = env.runtime._slots[context("user-a").account]
+        clock.now += 100
+        frame = post(c, page, "frame", **ref)
+        assert frame.status_code == 200
+        assert post(c, page, "continue", **ref).status_code == 403
+        assert post(c, frame, "continue", **ref, ttl_seconds="900").status_code == 400
+        page = c.get(HUMAN + "/human")
+        assert post(c, page, "continue", session_id=sid, lease_id=str(uuid4())).status_code == 400
+        page = c.get(HUMAN + "/human")
+        assert slot.manual.expires_monotonic == 1180 and session.expires == 1600
+        clock.now = 1180
+        assert post(c, page, "continue", **ref).status_code == 400
+        assert env.pools[0].closed and session.expires == 1600
+        clock.now = 1600
+        assert c.get(HUMAN + "/human").status_code == 401
+        with pytest.raises(ValueError):
+            env.sessions.live_until(session, active=True)
+
+
+def test_manual_extension_respects_explicit_lifetime_other_account_and_logout(env, keys, clock):
+    with TestClient(env.app, base_url=MCP_ORIGIN) as c:
+        sid = call(c, issue(keys), "browser_session_create", url=DEMO + "/")["session_id"]
+        human_login(env, c, "user-a", ttl_seconds=90)
+        page = post(c, c.get(HUMAN + "/human"), "takeover", session_id=sid, confirm="yes")
+        ref = {"session_id": sid, "lease_id": field(page, "lease_id")}
+        slot = env.runtime._slots[context("user-a").account]
+        session, = env.sessions._sessions.values()
+        clock.now += 40
+        page = post(c, page, "continue", **ref)
+        assert page.status_code == 200
+        assert session.expires == slot.manual.expires_monotonic == 1090
+        env.sessions.revoke(context("user-a"))
+        assert post(c, page, "continue", **ref).status_code == 401
+        with pytest.raises(ValueError):
+            env.sessions.live_until(session, active=True)
+        other = call(c, issue(keys, "user-b"), "browser_session_create", url=DEMO + "/")["session_id"]
+        human_login(env, c, "user-b")
+        page = c.get(HUMAN + "/human")
+        assert field(page, "session_id") == other
+        assert post(c, page, "continue", **ref).status_code == 400
+        assert slot.manual.expires_monotonic == 1090
+
+
+@pytest.mark.parametrize("duration", [None, False, 0, 59, 901, "600"])
+def test_invalid_callback_lifetime_never_opts_into_renewal(duration):
+    sessions = HumanSessions()
+    with pytest.raises(ValueError):
+        sessions.attach_after_verified_login(PlainTextResponse(""), context("user-a"), ttl_seconds=duration)
+    assert not sessions._sessions
