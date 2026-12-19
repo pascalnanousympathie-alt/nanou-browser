@@ -38,6 +38,21 @@ def phase():
             patch.object(probe, "connection_options", fixture_options):
         with psycopg.connect(**fixture_options(cfg)) as conn:
             storage.check_connection(conn)
+            assert conn.execute("SELECT session_user,current_user").fetchone() == (
+                storage.ROLE, storage.PROFILE_ROLE)
+            conn.commit()
+            assert conn.execute("SELECT current_user").fetchone() == (storage.ROLE,)
+            assert not conn.execute("SELECT has_schema_privilege(current_user,'preview_profiles',"
+                                    "'USAGE')").fetchone()[0]
+            conn.rollback()
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL ROLE nanou_preprod_profiles")
+                try:
+                    storage.check_connection(conn)
+                except ValueError:
+                    pass
+                else:
+                    raise RuntimeError("Unexpected initial role accepted")
         try:
             with psycopg.connect(**dict(fixture_options(cfg), host="wrong.invalid")):
                 raise RuntimeError("Unexpected hostname accepted")
@@ -81,8 +96,13 @@ def run(root):
                 command(pg / "createdb", "-h", str(root), "-p", port, "-U", "fixture_admin", storage.DATABASE)
                 with psycopg.connect(host=str(root), port=port, user="fixture_admin", dbname=storage.DATABASE) as db:
                     db.execute(MIGRATION.read_text())
+                    db.execute("CREATE ROLE nanou_qa_connector LOGIN")
+                    db.execute("GRANT USAGE ON SCHEMA public TO nanou_qa_connector")
+                    db.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES "
+                               "TO nanou_qa_connector")
+                    db.execute(MIGRATION.with_name("02_qa_connector.sql").read_text())
                     db.execute("SET LOCAL password_encryption='scram-sha-256'")
-                    db.execute(psycopg.sql.SQL("ALTER ROLE nanou_preprod_profiles PASSWORD {}").format(
+                    db.execute(psycopg.sql.SQL("ALTER ROLE nanou_qa_connector PASSWORD {}").format(
                         psycopg.sql.Literal(password)))
             child = dict(env, QA_TEST_MATERIAL=material, QA_TEST_PASSWORD=password, QA_TEST_PORT=port)
             subprocess.run([sys.executable, str(Path(__file__).resolve()), stage], env=child, cwd=root,

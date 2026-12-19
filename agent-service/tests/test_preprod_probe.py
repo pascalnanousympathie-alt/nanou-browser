@@ -21,6 +21,7 @@ def test_tls_is_mandatory_and_bound_to_sandbox():
     assert params["channel_binding"] == "require"
     for cfg in [
         {}, configuration(host="ep-other.qa.neon.tech"), configuration(user="nanou_profile_runtime"),
+        configuration(user="nanou_preprod_profiles"),
         configuration(db="nanou_browser_private_profiles"), configuration(user="postgres"),
         configuration(suffix="sslmode=disable"), configuration(suffix="sslmode=require&channel_binding=disable"),
         configuration(suffix="sslmode=verify-full&hostaddr=127.0.0.1"),
@@ -63,9 +64,8 @@ def test_refuse_root_or_inherited_owner_configuration(monkeypatch):
     for uid, inherited in [(0, ""), (1001, "NANOU_PRIVATE_PROFILE_ENABLED"),
                            (1001, "NANOU_PUBLIC_DATABASE_URL"), (1001, "NANOU_OAUTH_CLIENT_ID")]:
         with monkeypatch.context() as m:
-            m.setattr(probe.os, "geteuid", lambda: uid, raising=False)
+            m.setattr(probe.os, "geteuid", lambda uid=uid: uid, raising=False)
             if inherited:
                 m.setenv(inherited, "fixture")
-            with pytest.raises(RuntimeError, match="Dedicated non-root"):
-                with TestClient(probe.app):
-                    pytest.fail("must not open")
+            with pytest.raises(RuntimeError, match="Dedicated non-root"), TestClient(probe.app):
+                pytest.fail("must not open")

@@ -10,7 +10,8 @@ from psycopg.conninfo import conninfo_to_dict
 from tenant_policy import TenantContext
 
 DATABASE = "nanou_browser_sandbox_preprod"
-ROLE = "nanou_preprod_profiles"
+ROLE = "nanou_qa_connector"
+PROFILE_ROLE = "nanou_preprod_profiles"
 
 
 def connection_options(env):
@@ -41,8 +42,23 @@ def check_connection(conn):
     conn.execute("SET LOCAL statement_timeout = '8s'")
     conn.execute("SET LOCAL lock_timeout = '3s'")
     conn.execute("SET LOCAL search_path = pg_catalog, preview_profiles")
+    # Verify the actual login before activating the non-login profile role.
+    # Only this membership may exist; direct table access must be absent.
+    login = conn.execute("""
+        SELECT session_user, current_user, current_database(), rolcanlogin, rolconnlimit,
+               rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls OR rolinherit,
+               has_database_privilege(current_user,current_database(),'CREATE'),
+               has_schema_privilege(current_user,'preview_profiles','USAGE,CREATE'),
+               (SELECT count(*) FROM pg_auth_members WHERE member=r.oid),
+               EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid
+                         AND roleid='nanou_preprod_profiles'::regrole AND NOT admin_option
+                         AND NOT pg_has_role(current_user,roleid,'USAGE'))
+          FROM pg_roles r WHERE rolname=session_user""").fetchone()
+    if login != (ROLE, ROLE, DATABASE, True, 4, False, False, False, 1, True):
+        raise ValueError("Unexpected connector privileges.")
+    conn.execute("SET LOCAL ROLE nanou_preprod_profiles")
     role = conn.execute("""
-        SELECT current_user,current_database(),rolsuper,rolcreaterole,rolcreatedb,rolbypassrls,
+        SELECT current_user,current_database(),rolcanlogin,rolsuper,rolcreaterole,rolcreatedb,rolbypassrls,
                rolreplication,rolinherit,
                has_schema_privilege(current_user,'preview_profiles','CREATE'),
                has_database_privilege(current_user,current_database(),'CREATE'),
@@ -51,7 +67,7 @@ def check_connection(conn):
                 WHERE n.nspname='preview_profiles' AND c.relname IN ('accounts','sandbox_encrypted_profiles')
                 AND c.relrowsecurity AND c.relforcerowsecurity AND c.relowner<>r.oid)
           FROM pg_roles r WHERE r.rolname=current_user""").fetchone()
-    if role != (ROLE, DATABASE, False, False, False, False, False, False, False, False, False, 2):
+    if role != (PROFILE_ROLE, DATABASE, False, False, False, False, False, False, False, False, False, False, 2):
         raise ValueError("Wrong profile role or row isolation missing.")
 
 
