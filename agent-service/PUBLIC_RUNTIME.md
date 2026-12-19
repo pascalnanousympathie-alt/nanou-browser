@@ -118,6 +118,15 @@ Chromium suite exercises session recovery with a renewed synthetic identity,
 manual takeover and isolation. It does not test live provider login. Browser
 sessions remain ephemeral; durable ownership and usage do not restore cookies.
 
+Hosted Chromium CI also saves an explicitly approved synthetic preference in
+a disposable PostgreSQL cluster, exits the ASGI process, restarts PostgreSQL,
+and creates a fresh application and browser. The test checks that only the
+original account can restore the preference with fresh confirmation, that
+model access is blocked during manual control and that revocation prevents
+further restores. The fixture uses an ephemeral test key and local sockets.
+It does not connect to a hosted customer database or enable profile storage
+in the public entrypoint.
+
 Next P0 gates: actual dedicated OAuth consent/provider configuration; approved
 network-isolated Chromium worker and real browser tests; encrypted per-user
 profiles with explicit human approval, revocation and key management; manual

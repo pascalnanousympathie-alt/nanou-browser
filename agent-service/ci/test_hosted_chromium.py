@@ -230,3 +230,102 @@ def test_real_browser_native_document_generalist_mission(tmp_path, verifier, key
         for item in workspace.human_list(owner)["files"]:
             workspace.human_remove(owner, item["path"], item["revision"])
         workspace.human_revoke(owner)
+
+
+def test_profile_after_service_restart(tmp_path, verifier, keys):
+    """In hosted CI, save and restore run in separate processes on a restarted PG."""
+    from pathlib import Path
+    from postgres_sandbox import PostgresSandboxLedger
+
+    phase = os.environ.get("NANOU_CI_RESTART_PHASE")
+    if phase is None:
+        # Offline development run: reopen a local database and a fresh ASGI app.
+        material = os.urandom(32)
+
+        def database():
+            return SandboxLedger(tmp_path / "restart.sqlite", pro_price_mga=25000)
+    else:
+        assert phase in ("save", "restore")
+        base = Path(os.environ["NANOU_CI_RESTART_DIR"]).resolve(strict=True)
+        assert base.parent == Path("/tmp") and re.fullmatch(r"nanou-pg-ci\.[A-Za-z0-9]{6}", base.name)
+        assert base.stat().st_uid == os.geteuid() and base.stat().st_mode & 0o077 == 0
+        assert (base / "socket").resolve(strict=True) == base / "socket"
+        assert (base / "socket" / ".s.PGSQL.54572").is_socket()
+        material = bytes.fromhex(os.environ["NANOU_CI_SYNTHETIC_MATERIAL"])
+
+        def database():
+            return PostgresSandboxLedger(
+                f"host={base}/socket port=54572 user=nanou_sandbox_test dbname=nanou_browser_sandbox_restart",
+                pro_price_mga=25000)
+
+    value = "synthetic-restart-preference"
+    for stage in ([phase] if phase else ["save", "restore"]):
+        ledger = database()
+        pools = []
+
+        def factory():
+            pool = FixturePool(frozenset({ORIGIN}), human_demo_origin=ORIGIN)
+            pools.append(pool)
+            return pool
+
+        mcp, _, runtime = create_public_mcp_app(
+            verifier, SandboxTenantGate(ledger), factory, owner_settings=OWNER_CONFIG)
+        sessions = HumanSessions()
+        store = SandboxProfileStore(ledger, keys={"restart": material}, active_key="restart",
+                                    test_origins=frozenset({ORIGIN}), consent=ProfileConsentRegistry())
+        human = create_human_console(runtime, store, sessions, console_origin=HUMAN, demo_origin=ORIGIN)
+        app = compose_sandbox_apps(mcp, human, mcp_origin=MCP_ORIGIN, human_origin=HUMAN)
+        env = SimpleNamespace(sessions=sessions)
+        a = issue(keys, "restart-a", jti=stage)
+
+        with TestClient(app, base_url=MCP_ORIGIN) as c:
+            assert call(c, a, "browser_session_status") == {"status": "no_active_session"}
+            assert c.get(HUMAN + "/human").status_code == 401
+            if stage == "save":
+                assert not store.list_metadata(context("restart-a"))
+                sid = call(c, a, "browser_session_create", url=ORIGIN + "/")["session_id"]
+                human_login(env, c, "restart-a")
+                manual = post(c, c.get(HUMAN + "/human"), "takeover", session_id=sid, confirm="yes")
+                lease = field(manual, "lease_id")
+
+                async def focus():
+                    await pools[0].get(sid).page.locator("#demo").focus()
+
+                c.portal.call(focus)
+                typed = post(c, manual, "text", session_id=sid, lease_id=lease, value=value)
+                saved = post(c, typed, "save", session_id=sid, lease_id=lease, origin=ORIGIN, confirm="yes")
+                assert saved.status_code == 200 and value not in saved.text
+                assert len(store.list_metadata(context("restart-a"))) == 1
+                # Exit with a live lease. The ASGI shutdown must destroy the browser.
+            else:
+                record, = store.list_metadata(context("restart-a"))
+                pid = record["profile_id"]
+                human_login(env, c, "restart-b")
+                page = c.get(HUMAN + "/human")
+                assert pid not in page.text and not store.list_metadata(context("restart-b"))
+                # No restore form exists for a user without profiles. Verify
+                # that the internal restore operation independently denies it.
+                assert 'value="restore"' not in page.text
+                with pytest.raises(ValueError, match="Profile unavailable"):
+                    c.portal.call(runtime.human_restore, context("restart-b"), pid, ORIGIN, store)
+                assert not pools
+                human_login(env, c, "restart-a")
+                page = c.get(HUMAN + "/human")
+                assert field(page, "profile_id") == pid and value not in page.text
+                restored = post(c, page, "restore", profile_id=pid, origin=ORIGIN, confirm="yes")
+                assert restored.status_code == 200 and value not in restored.text
+                sid, lease = field(restored, "session_id"), field(restored, "lease_id")
+
+                async def preference():
+                    return await pools[0].get(sid).page.evaluate("localStorage.getItem('demo')")
+
+                assert c.portal.call(preference) == value
+                assert "error" in call(c, a, "browser_session_status")
+                closed = post(c, restored, "release", session_id=sid, lease_id=lease, confirm="yes")
+                revoked = post(c, closed, "revoke", profile_id=pid, confirm="yes")
+                assert revoked.status_code == 200 and not store.list_metadata(context("restart-a"))
+                assert 'value="restore"' not in revoked.text
+                with pytest.raises(ValueError, match="Profile unavailable"):
+                    c.portal.call(runtime.human_restore, context("restart-a"), pid, ORIGIN, store)
+                assert len(pools) == 1
+        assert pools and all(pool._browser is None for pool in pools)

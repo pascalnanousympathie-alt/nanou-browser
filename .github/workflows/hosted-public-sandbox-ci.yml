@@ -102,6 +102,32 @@ jobs:
         run: |
           test "$(id -u)" -ne 0
           python -m pytest -q --tb=short -p no:cacheprovider agent-service/ci/test_hosted_chromium.py
+      - name: Restore an approved synthetic profile after PostgreSQL and service restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pg_bin="$(pg_config --bindir)"
+          test -x "$pg_bin/initdb"
+          base="$(mktemp -d /tmp/nanou-pg-ci.XXXXXX)"
+          mkdir -m 700 "$base/socket"
+          cleanup() {
+            if [ -f "$base/data/postmaster.pid" ]; then
+              "$pg_bin/pg_ctl" -D "$base/data" -m fast -w stop
+            fi
+          }
+          trap cleanup EXIT
+          "$pg_bin/initdb" -D "$base/data" --username=nanou_sandbox_test --auth-local=trust --auth-host=reject --no-locale -E UTF8
+          "$pg_bin/pg_ctl" -D "$base/data" -l "$base/server.log" -o "-k $base/socket -h '' -p 54572" -w start
+          "$pg_bin/createdb" -h "$base/socket" -p 54572 -U nanou_sandbox_test nanou_browser_sandbox_restart
+          export NANOU_CI_RESTART_DIR="$base"
+          NANOU_CI_SYNTHETIC_MATERIAL="$(python -c 'import os; print(os.urandom(32).hex())')"
+          export NANOU_CI_SYNTHETIC_MATERIAL
+          target=agent-service/ci/test_hosted_chromium.py::test_profile_after_service_restart
+          NANOU_CI_RESTART_PHASE=save python -m pytest -q --tb=short -p no:cacheprovider "$target"
+          "$pg_bin/pg_ctl" -D "$base/data" -m fast -w stop
+          "$pg_bin/pg_ctl" -D "$base/data" -l "$base/server.log" -o "-k $base/socket -h '' -p 54572" -w start
+          NANOU_CI_RESTART_PHASE=restore python -m pytest -q --tb=short -p no:cacheprovider "$target"
 
   image:
     if: github.repository == 'pascalnanousympathie-alt/nanou-browser' && github.event.repository.private == false
