@@ -22,6 +22,10 @@ def actor(method):
     return account_id("https://direct.fixture.invalid/", method)
 
 
+class NoAttempt(ValueError):
+    pass
+
+
 def call(key, ref, method=None):
     if not isinstance(ref, str) or not REFERENCE.fullmatch(ref):
         raise ValueError("Invalid reference.")
@@ -36,6 +40,8 @@ def call(key, ref, method=None):
     with httpx.Client(follow_redirects=False, trust_env=False, timeout=6) as client:
         with client.stream("POST" if body else "GET", API if body else API + "/" + ref,
                            headers=headers, json=body) as r:
+            if method is None and r.status_code == 404:
+                raise NoAttempt("No payment under this reference.")
             if (r.status_code != 200 or r.headers.get("content-type", "").split(";")[0].lower()
                     != "application/json" or r.headers.get("content-encoding", "identity") != "identity"):
                 raise ValueError("Provider unavailable.")
@@ -79,7 +85,8 @@ def initiate(ledger, reader, key, method, now):
     order = ledger.create_intent(owner, RUN, method, now)
     ref = order["reference"]
     with ledger._transaction() as db:
-        if db.execute("SELECT 1 FROM sandbox_checkout_attempts WHERE reference=?", (ref,)).fetchone():
+        attempted = db.execute("SELECT 1 FROM sandbox_checkout_attempts WHERE reference=?", (ref,)).fetchone()
+        if attempted:
             return ref
     prove_mode(ledger, reader, method, now, initial=True)
     ledger.claim_sandbox_checkout(owner, ref, now)
@@ -101,13 +108,22 @@ def confirm(ledger, reader, key, ref, now, callback=None):
         row = db.execute("""SELECT o.* FROM sandbox_orders o JOIN sandbox_checkout_attempts a
                          ON a.reference=o.reference WHERE o.reference=? AND o.request_key=?""",
                          (ref, RUN)).fetchone()
-    if not row or not row["notification_digest"]:
+    if not row:
         raise ValueError("Test not bound.")
     method = row["provider"]
     if method not in TEST_CASES or row["account_id"] != actor(method) or row["amount_mga"] != 300:
         raise ValueError("Fixture mismatch.")
     prove_mode(ledger, reader, method, now, initial=False)
     data = call(key, ref)
+    if not row["notification_digest"] and data["paymentMethod"] == method:
+        # Recover a response lost after the durable claim. Only an authenticated
+        # GET for this exact synthetic order can bind it. Never send a new POST.
+        digest = _digest(data["notificationToken"])
+        with ledger._transaction() as db:
+            db.execute("""UPDATE sandbox_orders SET notification_digest=? WHERE reference=?
+                AND account_id=? AND request_key=? AND notification_digest IS NULL""",
+                (digest, ref, actor(method), RUN))
+            row = db.execute("SELECT * FROM sandbox_orders WHERE reference=?", (ref,)).fetchone()
     if (data["paymentMethod"] != method or
             not hmac.compare_digest(_digest(data["notificationToken"]), row["notification_digest"])):
         raise ValueError("Direct receipt mismatch.")
@@ -143,14 +159,23 @@ def signed(ledger, reader, key, raw, signature, secret, now):
         raise ValueError("Not settled.")
 
 
-async def run(ledger, reader, key, status):
+async def run(ledger, reader, key, status, *, initiate_new=False):
     pending = {}
     for method in TEST_CASES:
         try:
+            if not initiate_new:
+                raise ValueError("Read-only verification.")
             pending[method] = await asyncio.to_thread(initiate, ledger, reader, key, method,
                                                        datetime.now(timezone.utc))
         except Exception:
             status[method] = "blocked"
+            # Only pick up an existing, durably claimed attempt.
+            with ledger._transaction() as db:
+                old = db.execute("""SELECT o.reference FROM sandbox_orders o
+                  JOIN sandbox_checkout_attempts a ON a.reference=o.reference
+                  WHERE o.request_key=? AND o.account_id=?""", (RUN, actor(method))).fetchone()
+            if old:
+                pending[method] = old[0]
     for delay in (3, 12, 40):
         if not pending:
             break
@@ -161,5 +186,8 @@ async def run(ledger, reader, key, status):
                                                           datetime.now(timezone.utc))
                 if status[method] != "PENDING":
                     del pending[method]
+            except NoAttempt:
+                status[method] = "not_found"
+                del pending[method]
             except Exception:
                 status[method] = "unverified"

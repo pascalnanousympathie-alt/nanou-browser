@@ -71,3 +71,22 @@ def test_direct_read_refuses_mismatch(monkeypatch,field,bad):
     fake_client(monkeypatch,handler)
     with pytest.raises(ValueError):
         qa.call(KEY,REF)
+
+
+def test_lost_post_reply_uses_only_authenticated_get(tmp_path, monkeypatch):
+    db, active = prepare(tmp_path, "ORANGE_MONEY")
+    reader = lambda ref: active
+    calls = []
+    def provider(key, ref, method=None):
+        calls.append(method)
+        if method:
+            raise TimeoutError()
+        return {"notificationToken": TOKEN, "paymentMethod": "ORANGE_MONEY",
+                "papiPaymentReference": "payment-456", "paymentStatus": "SUCCESS"}
+    monkeypatch.setattr(qa, "call", provider)
+    with pytest.raises(TimeoutError):
+        qa.initiate(db, reader, KEY, "ORANGE_MONEY", NOW)
+    ref = qa.initiate(db, reader, KEY, "ORANGE_MONEY", NOW)
+    assert qa.confirm(db, reader, KEY, ref, NOW) == "SUCCESS"
+    assert calls == ["ORANGE_MONEY", None]
+    assert db.usage(qa.actor("ORANGE_MONEY"), NOW)["plan"] == "pro"

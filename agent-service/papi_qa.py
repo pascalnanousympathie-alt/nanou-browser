@@ -90,7 +90,7 @@ async def background(ledger, key, status, smoke, direct):
                 if direct:
                     from papi_direct_qa import run
                     status["direct"] = {}
-                    await run(ledger, reader, key, status["direct"])
+                    await run(ledger, reader, key, status["direct"], initiate_new=direct == "initiate")
             else:
                 status["shop"] = "unverified"
         except Exception:

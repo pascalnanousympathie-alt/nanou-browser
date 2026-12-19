@@ -39,8 +39,9 @@ def create_app():
             raise ValueError("Dedicated signing secret required.")
         ledger = PostgresSandboxLedger(dsn, pro_price_mga=300, initialize=False)
         from papi_qa import with_recovery
-        direct = os.environ.get("NANOU_PAPI_DIRECT_QA") == "direct-sandbox-v1"
-        receiver = create_sandbox_webhook(ledger, key, secret, sandbox_shop_verified=True, direct_qa=direct)
+        direct = {"direct-sandbox-v1": "read_only", "direct-once-v1": "initiate"}.get(
+            os.environ.get("NANOU_PAPI_DIRECT_QA"))
+        receiver = create_sandbox_webhook(ledger, key, secret, sandbox_shop_verified=True, direct_qa=bool(direct))
         return with_recovery(receiver, ledger, key, direct=direct,
                              smoke=os.environ.get("NANOU_PAPI_QA_FORMS") == "hosted-qa-v1")
     except Exception:
