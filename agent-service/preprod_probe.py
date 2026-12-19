@@ -12,6 +12,7 @@ import psycopg
 from commercial_store import SandboxLedger, account_id
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from preprod_mcp_check import ISSUER, fixture_mcp
 from preprod_storage import (
     EndpointMismatch,
     IdentityMismatch,
@@ -23,7 +24,7 @@ from profile_consent import ProfileConsentRegistry
 from profile_vault import _serialize_state
 from public_browser_pool import PublicBrowserPool
 from public_profile_store import SandboxProfileStore
-from public_runtime import PRINCIPAL, PublicSandboxRuntime
+from public_runtime import PRINCIPAL
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -31,7 +32,7 @@ from tenant_policy import SandboxTenantGate, TenantContext
 
 ORIGIN = "https://example.org"
 SITE = ORIGIN + "/"
-SUBJECTS = [TenantContext(account_id("https://fixture.invalid/", label)) for label in ("a", "b")]
+SUBJECTS = [TenantContext(account_id(ISSUER, label)) for label in ("a", "b")]
 PREFERENCE = "synthetic-check-v1"
 
 
@@ -65,17 +66,13 @@ async def browsers(result):
     """Two simultaneous synthetic users, with the same browser isolation as the sandbox."""
     a, b = SUBJECTS
     with TemporaryDirectory() as folder:
-        runtime = PublicSandboxRuntime(SandboxTenantGate(SandboxLedger(
-            folder + "/fixture.sqlite", pro_price_mga=25000)), _FixedPage)
-        try:
+        gate = SandboxTenantGate(SandboxLedger(folder + "/fixture.sqlite", pro_price_mga=25000))
+        async with fixture_mcp(gate, _FixedPage) as (runtime, open_pair):
             start = time.monotonic()
             result["chromium"] = "running"
-            opened = await asyncio.gather(*[
-                _invoke(runtime, ctx, "browser_session_create", url=SITE) for ctx in SUBJECTS
-            ], return_exceptions=True)
-            require(all(isinstance(row, dict) and "session_id" in row for row in opened))
-            one, two = [row["session_id"] for row in opened]
-            require(one != two)
+            result["mcp_simulated_reconnect"] = "running"
+            one, two = await open_pair(SITE)
+            result["mcp_simulated_reconnect"] = "pass"
             result.update(chromium="pass", parallel_start_ms=int((time.monotonic() - start)*1000))
             result["isolation"] = "running"
             for actor, own, other in ((a, one, two), (b, two, one)):
@@ -93,11 +90,25 @@ async def browsers(result):
             require(await second.get(two).page.evaluate("localStorage.getItem('check')") is None)
             state = await first.capture_demo(one, ORIGIN)
             result["isolation"] = "pass"
-            require((await runtime.end_manual(a, one, lease["lease_id"]))["closed"])
+            result["browser_queue"] = "running"
+            third = TenantContext(account_id(ISSUER, "c"))
+            queued = asyncio.create_task(_invoke(runtime, third, "browser_session_create", url=SITE))
+            try:
+                await asyncio.sleep(0)
+                require(len(runtime._capacity_queue) == 1 and not queued.done())
+                require((await runtime.end_manual(a, one, lease["lease_id"]))["closed"])
+                three = (await queued)["session_id"]
+                require(three not in (one, two) and not runtime._capacity_queue)
+                page = runtime._slots[third.account].pool.get(three).page
+                require(await page.evaluate("localStorage.getItem('check')") is None)
+                require((await _invoke(runtime, b, "browser_session_status"))["session_id"] == two)
+                require((await _invoke(runtime, third, "browser_session_close", session_id=three))["closed"])
+                result["browser_queue"] = "pass"
+            finally:
+                queued.cancel()
+                await asyncio.gather(queued, return_exceptions=True)
             require((await _invoke(runtime, b, "browser_session_close", session_id=two))["closed"])
             return state
-        finally:
-            await runtime.shutdown()
 
 
 def fixture_store(ledger, key, *, initialize):
@@ -196,7 +207,7 @@ def burst(env, store, state):
     data = _serialize_state(state, ORIGIN)
 
     def exercise(_):
-        owner = account_id("https://fixture.invalid/", str(uuid4()))
+        owner = account_id(ISSUER, str(uuid4()))
         ledger = ScopedProfileLedger(TenantContext(owner), env)
         pid = str(uuid4())
         expiry = int(time.time()) + 600

@@ -7,6 +7,7 @@ durable metering/ownership ledger, not a store for browser cookies.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -34,6 +35,7 @@ OPERATIONS = {
 PUBLIC_TOOLS = frozenset(OPERATIONS) | {"browser_session_create", "browser_session_close"}
 MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
 MANUAL_IDLE_SECONDS = 180
+CAPACITY_WAIT_SECONDS = 8
 
 
 @dataclass
@@ -65,6 +67,7 @@ class PublicSandboxRuntime:
         self._slots: dict[str, _Slot] = {}
         self._turns: dict[str, _Turn] = {}
         self._creating: set[str] = set()
+        self._capacity_queue: deque[asyncio.Event] = deque()
         self._drained = asyncio.Event()
         self._drained.set()
         self._stopping = False
@@ -79,6 +82,7 @@ class PublicSandboxRuntime:
         except Exception:
             return False, False
         self._slots.pop(owner, None)
+        self._notify_capacity()
         ledger_ok = True
         if slot.session_id:
             try:
@@ -141,10 +145,38 @@ class PublicSandboxRuntime:
     def _full(self):
         return len(self._slots) + len(self._creating) >= self.max_accounts
 
+    def _notify_capacity(self):
+        if self._capacity_queue and not self._full():
+            self._capacity_queue[0].set()
+
+    async def _wait_for_capacity(self):
+        # One waiter per owner because the owner turn is already held.
+        # Bound memory even when callers outnumber the available browsers.
+        if len(self._capacity_queue) >= 4 * self.max_accounts:
+            raise AccessDenied("Sandbox capacity reached. Retry later.")
+        event = asyncio.Event()
+        self._capacity_queue.append(event)
+        self._notify_capacity()
+        try:
+            async with asyncio.timeout(CAPACITY_WAIT_SECONDS):
+                await event.wait()
+            if self._stopping:
+                raise AccessDenied("Sandbox is shutting down.")
+        except TimeoutError:
+            raise AccessDenied("Sandbox capacity reached. Retry later.") from None
+        finally:
+            self._capacity_queue.remove(event)
+            if event.is_set() and not self._stopping:
+                # Cancellation after notification must not strand the next
+                # waiter. Let the current caller reserve first, without an await.
+                asyncio.get_running_loop().call_soon(self._notify_capacity)
+
     @asynccontextmanager
     async def _reserve(self, owner):
         if self._full():
             await self._expire(need_space=True)
+        if not self._stopping and (self._full() or self._capacity_queue):
+            await self._wait_for_capacity()
         if self._stopping or self._full():
             raise AccessDenied("Sandbox capacity reached. Retry later.")
         # Reserve before the first ledger await. A rejected or cancelled
@@ -154,6 +186,7 @@ class PublicSandboxRuntime:
             yield
         finally:
             self._creating.remove(owner)
+            self._notify_capacity()
 
     async def invoke(self, name: str, arguments: dict) -> Any:
         ctx = PRINCIPAL.get()
@@ -430,6 +463,8 @@ class PublicSandboxRuntime:
 
     async def shutdown(self):
         self._stopping = True
+        for event in self._capacity_queue:
+            event.set()
         await self._drained.wait()
         for owner, slot in list(self._slots.items()):
             await self._destroy(owner, slot)

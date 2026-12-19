@@ -218,7 +218,8 @@ def test_real_mcp_transport_requires_auth_and_exposes_only_sandbox_tools(env, ke
         assert names == PUBLIC_TOOLS and len(names) == 8
 
 
-def test_actual_tools_call_ownership_quota_and_request_principal(env, keys):
+def test_actual_tools_call_ownership_quota_and_request_principal(env, keys, monkeypatch):
+    monkeypatch.setattr("public_runtime.CAPACITY_WAIT_SECONDS", 0.05)
     a, b = issue(keys, "user-a"), issue(keys, "user-b")
     with client(env) as c:
         sa = call(c, a, "browser_session_create", url="https://example.com/a")["session_id"]
@@ -600,6 +601,7 @@ def test_accounts_progress_independently_and_same_account_waits(env, monkeypatch
 
 
 def test_creation_reserves_capacity_before_ledger_and_reclaims_idle_slots(env, monkeypatch):
+    monkeypatch.setattr("public_runtime.CAPACITY_WAIT_SECONDS", 0.05)
     runtime = env.runtime
     runtime.max_accounts = 1
 
@@ -633,6 +635,62 @@ def test_creation_reserves_capacity_before_ledger_and_reclaims_idle_slots(env, m
         assert "session_id" in await create("user-a")
         assert env.pools[0].closed and len(runtime._slots) == 1
         assert used(env.ledger, "user-a") == used(env.ledger, "user-b") == 1
+        await runtime.shutdown()
+
+    asyncio.run(exercise())
+
+
+def test_browser_queue_preserves_order_and_releases_cancelled_waiters(env):
+    runtime = env.runtime
+    runtime.max_accounts = 1
+
+    async def create(subject):
+        return await _invoke_as(runtime, subject, "browser_session_create", url="https://example.com/")
+
+    async def exercise():
+        first = await create("user-a")
+        waiting = [asyncio.create_task(create(user)) for user in ("user-b", "user-c", "user-d", "user-e")]
+        await asyncio.sleep(0)
+        assert len(runtime._capacity_queue) == 4
+        assert "capacity" in (await create("user-f"))["error"]
+        assert used(env.ledger, "user-f") == 0
+        waiting[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting[0]
+        assert used(env.ledger, "user-b") == 0
+        assert await _invoke_as(runtime, "user-a") == {
+            "session_id": first["session_id"], "status": "connected"}
+        assert (await _invoke_as(runtime, "user-a", "browser_session_close",
+                                 session_id=first["session_id"]))["closed"]
+        second = await asyncio.wait_for(waiting[1], 2)
+        assert second["session_id"] != first["session_id"]
+        assert len(runtime._slots) == 1 and len(runtime._capacity_queue) == 2
+        assert used(env.ledger, "user-c") == 1
+        await asyncio.wait_for(runtime.shutdown(), 2)
+        assert all("shutting down" in r["error"] for r in await asyncio.gather(*waiting[2:]))
+        assert not runtime._capacity_queue and not runtime._turns and not runtime._slots
+
+    asyncio.run(exercise())
+
+
+def test_capacity_notification_transfers_if_first_waiter_is_cancelled(env):
+    runtime = env.runtime
+    runtime.max_accounts = 1
+
+    async def exercise():
+        runtime._creating.add("reserved")
+        first, next_user = [asyncio.create_task(_invoke_as(
+            runtime, user, "browser_session_create", url="https://example.com/"))
+            for user in ("user-a", "user-b")]
+        await asyncio.sleep(0)
+        assert len(runtime._capacity_queue) == 2
+        runtime._creating.remove("reserved")
+        runtime._notify_capacity()
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert "session_id" in await asyncio.wait_for(next_user, 2)
+        assert used(env.ledger, "user-a") == 0 and not runtime._capacity_queue
         await runtime.shutdown()
 
     asyncio.run(exercise())
