@@ -7,7 +7,7 @@ WORKDIR /app
 COPY agent-service/requirements-papi-webhook.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt && pip check && test -s "$PGSSLROOTCERT" \
     && groupadd --gid 10001 nanouqa && useradd --uid 10001 --gid 10001 --no-create-home nanouqa
-COPY agent-service/papi_qa.py agent-service/papi_sandbox_checkout.py agent-service/papi_sandbox_recovery.py /app/
+COPY agent-service/papi_direct_qa.py agent-service/papi_qa.py agent-service/papi_sandbox_checkout.py agent-service/papi_sandbox_recovery.py /app/
 COPY agent-service/papi_webhook_host.py agent-service/papi_webhook_entrypoint.py agent-service/papi_sandbox_webhook.py agent-service/papi_sandbox_readback.py agent-service/papi_sandbox_signature.py agent-service/commercial_store.py agent-service/postgres_sandbox.py /app/
 COPY agent-service/sandbox_migrations/ /app/sandbox_migrations/
 USER 10001:10001

@@ -1,7 +1,7 @@
 """Sandbox-only provider smoke and bounded read-only reconciliation.
 
-No route or caller can trigger a POST. Even with explicit opt-in, the smoke
-only generates hosted forms, never submits a payer, a card or a transfer.
+No HTTP route can initiate a payment. The hosted form smoke
+only generates forms. Direct mobile test fixtures require a separate opt-in.
 """
 import asyncio
 from datetime import datetime, timezone
@@ -22,7 +22,7 @@ def verify_shop(ledger, reader):
     with ledger._transaction() as db:
         order = db.execute("""SELECT o.reference,o.provider,o.amount_mga,o.payment_reference
             FROM sandbox_orders o JOIN sandbox_verified_callbacks c ON o.reference=c.reference
-            WHERE o.settled_at IS NOT NULL ORDER BY c.received_at DESC LIMIT 1""").fetchone()
+            WHERE o.settled_at IS NOT NULL AND o.request_key<>'direct-sandbox-v1' ORDER BY c.received_at DESC LIMIT 1""").fetchone()
     if order is None:
         return False
     data = reader(order[0])
@@ -66,10 +66,10 @@ def recover_recent(ledger, reader, now, cursor=""):
     with ledger._transaction() as db:
         rows = db.execute("""SELECT o.reference FROM sandbox_orders o
             JOIN sandbox_checkout_attempts a ON a.reference=o.reference
-            WHERE o.settled_at IS NULL AND o.notification_digest IS NOT NULL
+            WHERE o.settled_at IS NULL AND o.notification_digest IS NOT NULL AND o.request_key<>?
               AND o.created_at>=? AND o.created_at<=? AND o.reference>?
             ORDER BY o.reference LIMIT 5""",
-            (int(now.timestamp()) - 86400, int(now.timestamp()) - 30, cursor)).fetchall()
+            ("direct-sandbox-v1", int(now.timestamp()) - 86400, int(now.timestamp()) - 30, cursor)).fetchall()
     refs = [r[0] for r in rows]
     if not refs:
         return "", "idle"
@@ -79,13 +79,18 @@ def recover_recent(ledger, reader, now, cursor=""):
     return refs[-1] if len(refs) == 5 else "", outcome
 
 
-async def background(ledger, key, status, smoke):
+async def background(ledger, key, status, smoke, direct):
     reader = PapiSandboxReadback(key, sandbox_shop_verified=True)
-    if smoke:
+    if smoke or direct:
         try:
             if await asyncio.to_thread(verify_shop, ledger, reader):
                 status["shop"] = "verified_test"
-                await asyncio.to_thread(check_forms, ledger, key, status, datetime.now(timezone.utc))
+                if smoke:
+                    await asyncio.to_thread(check_forms, ledger, key, status, datetime.now(timezone.utc))
+                if direct:
+                    from papi_direct_qa import run
+                    status["direct"] = {}
+                    await run(ledger, reader, key, status["direct"])
             else:
                 status["shop"] = "unverified"
         except Exception:
@@ -100,13 +105,13 @@ async def background(ledger, key, status, smoke):
         await asyncio.sleep(600 if status["recovery"] == "unavailable" else 180)
 
 
-def with_recovery(receiver, ledger, key, smoke=False):
+def with_recovery(receiver, ledger, key, smoke=False, direct=False):
     status = {"recovery": "starting"}
 
     async def app(scope, receive, send):
         if scope["type"] != "lifespan":
             return await receiver(scope, receive, send)
-        task = asyncio.create_task(background(ledger, key, status, smoke))
+        task = asyncio.create_task(background(ledger, key, status, smoke, direct))
         try:
             await receiver(scope, receive, send)
         finally:

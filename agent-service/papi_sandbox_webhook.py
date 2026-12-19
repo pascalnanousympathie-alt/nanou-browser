@@ -12,7 +12,7 @@ from papi_sandbox_signature import MAX_CALLBACK_BYTES, process_signed_callback
 
 
 def create_sandbox_webhook(ledger, api_key, signing_secret, *,
-                           sandbox_shop_verified=False, clock=None):
+                           sandbox_shop_verified=False, clock=None, direct_qa=False):
     if not isinstance(signing_secret, str) or not re.fullmatch(r"pwhsec_[a-f0-9]{64}", signing_secret):
         raise ValueError("Dedicated sandbox signing secret required.")
     readback = PapiSandboxReadback(api_key, sandbox_shop_verified=sandbox_shop_verified)
@@ -35,7 +35,8 @@ def create_sandbox_webhook(ledger, api_key, signing_secret, *,
                     return
         if scope["type"] != "http":
             return
-        if scope.get("path") != "/sandbox/papi/notify" or scope.get("method") != "POST":
+        direct = direct_qa and scope.get("path") == "/sandbox/papi/direct-notify"
+        if (not direct and scope.get("path") != "/sandbox/papi/notify") or scope.get("method") != "POST":
             return await reply(send, 404, b'{"ok":false}')
         headers = scope.get("headers", [])
         sigs = [v for k, v in headers if k.lower() == b"x-papi-signature"]
@@ -66,8 +67,13 @@ def create_sandbox_webhook(ledger, api_key, signing_secret, *,
             return await reply(send, 408, b'{"ok":false}')
         try:
             signature = sigs[0].decode("ascii")
-            await asyncio.to_thread(process_signed_callback, ledger, bytes(body),
-                                    signature, signing_secret, clock(), readback)
+            if direct:
+                from papi_direct_qa import signed
+                await asyncio.to_thread(signed, ledger, readback, api_key, bytes(body),
+                                        signature, signing_secret, clock())
+            else:
+                await asyncio.to_thread(process_signed_callback, ledger, bytes(body),
+                                        signature, signing_secret, clock(), readback)
         except PapiReadbackUnavailable:
             return await reply(send, 503, b'{"ok":false}')
         except (ValueError, UnicodeError):
