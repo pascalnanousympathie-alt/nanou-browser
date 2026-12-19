@@ -1,13 +1,51 @@
 """Only synthetic inputs. No outbound service, DB session or browser startup."""
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event, Lock
 from types import SimpleNamespace
 
 import preprod_probe as probe
+import preprod_storage as storage
 import pytest
 from preprod_storage import DATABASE, ROLE, check_connection, connection_options
 from starlette.testclient import TestClient
 
 HOST = "ep-fixture.qa.neon.tech"
+
+
+def test_database_burst_queues_and_releases_slots_after_failure():
+    ready, release = Event(), Event()
+    start = Barrier(9, timeout=5)
+    lock = Lock()
+    active = peak = 0
+
+    def job(i):
+        nonlocal active, peak
+        start.wait()
+        with storage.connection_slot():
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                if active == 4:
+                    ready.set()
+            try:
+                assert release.wait(timeout=5)
+                return i
+            finally:
+                with lock:
+                    active -= 1
+
+    with pytest.raises(RuntimeError), storage.connection_slot():
+        raise RuntimeError("simulate a disconnected client")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        requests = [pool.submit(job, i) for i in range(8)]
+        start.wait()
+        try:
+            assert ready.wait(timeout=5)
+        finally:
+            release.set()
+        assert [f.result(timeout=5) for f in requests] == list(range(8))
+    assert active == 0 and peak == 4
 
 
 def configuration(host=HOST, db=DATABASE, user=ROLE, suffix="sslmode=require"):

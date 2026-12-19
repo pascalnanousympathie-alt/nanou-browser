@@ -2,6 +2,7 @@
 import os
 import re
 from contextlib import contextmanager
+from threading import BoundedSemaphore
 
 import psycopg
 from commercial_store import SandboxLedger, _account
@@ -12,6 +13,20 @@ from tenant_policy import TenantContext
 DATABASE = "nanou_browser_sandbox_preprod"
 ROLE = "nanou_qa_connector"
 PROFILE_ROLE = "nanou_preprod_profiles"
+# One worker per QA instance. Queue bursts before opening new connections;
+# no stateful connection is ever returned to another account.
+CONNECTION_LIMIT = 4
+_slots = BoundedSemaphore(CONNECTION_LIMIT)
+
+
+@contextmanager
+def connection_slot():
+    if not _slots.acquire(timeout=30):
+        raise TimeoutError("Profile database busy. Retry later.")
+    try:
+        yield
+    finally:
+        _slots.release()
 
 
 def connection_options(env):
@@ -54,7 +69,7 @@ def check_connection(conn):
                          AND roleid='nanou_preprod_profiles'::regrole AND NOT admin_option
                          AND NOT pg_has_role(current_user,roleid,'USAGE'))
           FROM pg_roles r WHERE rolname=session_user""").fetchone()
-    if login != (ROLE, ROLE, DATABASE, True, 4, False, False, False, 1, True):
+    if login != (ROLE, ROLE, DATABASE, True, CONNECTION_LIMIT, False, False, False, 1, True):
         raise ValueError("Unexpected connector privileges.")
     conn.execute("SET LOCAL ROLE nanou_preprod_profiles")
     role = conn.execute("""
@@ -85,7 +100,7 @@ class ScopedProfileLedger(SandboxLedger):
 
     @contextmanager
     def _connection(self):
-        with psycopg.connect(**self._settings) as conn:
+        with connection_slot(), psycopg.connect(**self._settings) as conn:
             check_connection(conn)
             conn.execute("SELECT set_config('nanou.verified_account', %s, true)", (self.owner,))
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (self.owner,))

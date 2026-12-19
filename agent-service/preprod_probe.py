@@ -2,8 +2,10 @@
 import asyncio
 import os
 import time
-from contextlib import asynccontextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager, suppress
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from uuid import uuid4
 
 import psycopg
@@ -12,6 +14,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from preprod_storage import ScopedProfileLedger, check_connection, connection_options
 from profile_consent import ProfileConsentRegistry
+from profile_vault import _serialize_state
 from public_browser_pool import PublicBrowserPool
 from public_profile_store import SandboxProfileStore
 from public_runtime import PRINCIPAL, PublicSandboxRuntime
@@ -155,6 +158,44 @@ def revoke(store, pid):
     require(not store.list_metadata(SUBJECTS[0]))
 
 
+class _RollbackFixture(Exception):
+    """Always discard the temporary account, including on success."""
+
+
+def burst(env, store, state):
+    """Exercise eight concurrent requests for eight independent synthetic accounts."""
+    start = Barrier(8, timeout=10)
+    data = _serialize_state(state, ORIGIN)
+
+    def exercise(_):
+        owner = account_id("https://fixture.invalid/", str(uuid4()))
+        ledger = ScopedProfileLedger(TenantContext(owner), env)
+        pid = str(uuid4())
+        expiry = int(time.time()) + 600
+        first = store._seal(owner, pid, ORIGIN, expiry, data)
+        second = store._seal(owner, pid, ORIGIN, expiry, data)
+        start.wait()
+        with suppress(_RollbackFixture), ledger._transaction() as db:
+            ledger._ensure_account(db, owner)
+            db.execute("""INSERT INTO sandbox_encrypted_profiles
+                       (owner_id,profile_id,origin,expires_at,key_id,nonce,ciphertext)
+                       VALUES (?,?,?,?,?,?,?)""", (owner, pid, ORIGIN, expiry, *first))
+            require(db.execute("""UPDATE sandbox_encrypted_profiles
+                                SET key_id=?,nonce=?,ciphertext=? WHERE profile_id=?""",
+                               (*second, pid)).rowcount == 1)
+            rows = db.execute("""SELECT origin,expires_at,key_id,nonce,ciphertext
+                              FROM sandbox_encrypted_profiles""").fetchall()
+            require(len(rows) == 1 and bytes(rows[0][3]) == second[1])
+            require(store._open(owner, pid, rows[0]) == state)
+            require(db.execute("DELETE FROM sandbox_encrypted_profiles WHERE profile_id=?",
+                               (pid,)).rowcount == 1)
+            raise _RollbackFixture
+        return True
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return sum(pool.map(exercise, range(8)))
+
+
 async def checks(result, env):
     # Network credentials are removed before spawning Playwright/Chromium.
     configured = bool(env.get("NANOU_QA_DATABASE_URL"))
@@ -176,8 +217,14 @@ async def checks(result, env):
     result["encrypted_roundtrip"] = "pass"
     if result["tls_role"] != "pass" or not env.get("NANOU_QA_PROFILE_KEY"):
         return
-    result["restart"] = "running"
+    result["profile_batch"] = "running"
     a, b = await asyncio.to_thread(durable_stores, env)
+    started = time.monotonic()
+    completed = await asyncio.to_thread(burst, env, a, state)
+    require(completed == 8)
+    result.update(profile_batch="pass", profiles_completed=completed,
+                  profile_batch_ms=int((time.monotonic() - started) * 1000))
+    result["restart"] = "running"
     pid, restored, previous = await asyncio.to_thread(roundtrip, a, b, state, durable=True)
     if previous:
         await restore(restored)
@@ -209,7 +256,8 @@ async def lifespan(app):
         raise RuntimeError("Dedicated non-root QA worker required.")
     env = {name: os.environ.pop(name, "") for name in
            ("NANOU_QA_DATABASE_URL", "NANOU_QA_PROFILE_KEY", "NANOU_QA_DB_HOST")}
-    app.state.result = {"check": "running", "tls_role": "blocked", "chromium": "pending",
+    app.state.result = {"check": "running", "tls_role": "blocked", "profile_batch": "blocked",
+                            "chromium": "pending",
                             "isolation": "pending", "encrypted_roundtrip": "pending", "restart": "blocked"}
     task = asyncio.create_task(run_once(app.state.result, env))
     try:

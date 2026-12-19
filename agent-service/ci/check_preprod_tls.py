@@ -61,6 +61,7 @@ def phase():
         results = {"check": "running", "tls_role": "blocked", "restart": "blocked"}
         asyncio.run(probe.run_once(results, cfg))
         assert results["check"] == "finished", results
+        assert results["profile_batch"] == "pass" and results["profiles_completed"] == 8, results
         assert all(results.get(k) == "pass" for k in ("tls_role", "isolation", "encrypted_roundtrip",
                                                        "chromium")), results
         assert results["restart"] == sys.argv[1], results
