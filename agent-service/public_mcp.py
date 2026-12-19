@@ -36,7 +36,10 @@ class PublicMcpGuard:
         headers = scope.get("headers", [])
         config = self.verifier.settings
         auth = [v for k, v in headers if k.lower() == b"authorization"]
-        if method in {"GET", "HEAD"} and path in {
+        if method in {"GET", "HEAD"} and path == "/healthz":
+            # Process liveness only. No database, identity, quota or browser activity.
+            response = JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
+        elif method in {"GET", "HEAD"} and path in {
             "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"
         }:
             response = JSONResponse(config.metadata(), headers={"Cache-Control": "no-store"})
@@ -69,7 +72,7 @@ class PublicMcpGuard:
 
 def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate,
                           pool_factory, *, owner_settings=None, max_accounts=2,
-                          idle_seconds=900, workspace=None, jobs=None, artifacts=None, connectors=False, cloud=None, generalist=False):
+                          idle_seconds=1800, workspace=None, jobs=None, artifacts=None, connectors=False, cloud=None, generalist=False):
     if not isinstance(verifier, PublicOAuthVerifier) or not isinstance(gate, SandboxTenantGate):
         raise TypeError("Dedicated public sandbox verifier and ledger are required.")
     verifier.settings.require_separate_from_owner(owner_settings)
@@ -124,12 +127,12 @@ def create_public_mcp_app(verifier: PublicOAuthVerifier, gate: SandboxTenantGate
 
     @mcp.tool()
     async def browser_session_create(url: str) -> dict:
-        """Create your own restricted public test browser session."""
+        """Create a sandbox session. To resume, call browser_session_status without an ID first."""
         return await runtime.invoke("browser_session_create", {"url": url})
 
     @mcp.tool()
-    async def browser_session_status(session_id: str) -> dict:
-        """Inspect your own browser session status."""
+    async def browser_session_status(session_id: str = "") -> dict:
+        """Inspect your own session. Omit the ID to recover only your live session handle."""
         return await runtime.invoke("browser_session_status", {"session_id": session_id})
 
     @mcp.tool()

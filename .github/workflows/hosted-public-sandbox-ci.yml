@@ -2,7 +2,7 @@ name: Nanou Public Sandbox - Hosted Linux CI
 
 on:
   push:
-    branches: [feat/public-edition-sandbox]
+    branches: [feat/public-edition-sandbox, fix/public-sandbox-oauth-recovery]
     paths:
       - "agent-service/**"
       - "Dockerfile"
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nanou-hosted-ci-public-sandbox
+  group: nanou-hosted-ci-public-sandbox-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -166,6 +166,7 @@ jobs:
           test -s .cloudflare/output/v1/config.json
           python3 export_ci_bundle.py "$RUNNER_TEMP/nanou-gateway-bundle" "$GITHUB_SHA"
       - name: Save bounded public-source gateway bundle
+        if: github.ref_name == 'feat/public-edition-sandbox'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nanou-gateway-build

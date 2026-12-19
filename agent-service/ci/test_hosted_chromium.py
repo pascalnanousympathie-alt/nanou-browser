@@ -110,6 +110,9 @@ def test_actual_mcp_human_profile_roundtrip(tmp_path, verifier, keys):
 
     with TestClient(app, base_url=MCP_ORIGIN) as c:
         sid = call(c, a, "browser_session_create", url=ORIGIN + "/")["session_id"]
+        a = issue(keys, "user-a", gty="refresh_token", jti="renewed")
+        assert call(c, a, "browser_session_status") == {"status": "connected", "session_id": sid}
+        assert call(c, b, "browser_session_status") == {"status": "no_active_session"}
         assert "Synthetic browser validation" in call(c, a, "browser_snapshot", session_id=sid)["text"]
         assert "error" in call(c, b, "browser_snapshot", session_id=sid)
         assert c.get(HUMAN + "/human").status_code == 401
@@ -117,6 +120,7 @@ def test_actual_mcp_human_profile_roundtrip(tmp_path, verifier, keys):
         page = c.get(HUMAN + "/human")
         manual = post(c, page, "takeover", session_id=sid, confirm="yes")
         lease = field(manual, "lease_id")
+        assert "error" in call(c, a, "browser_session_status")
         before = used(ledger, "user-a")
         for tool in ("browser_snapshot", "browser_screenshot", "browser_form_controls", "browser_session_close"):
             assert "error" in call(c, a, tool, session_id=sid)

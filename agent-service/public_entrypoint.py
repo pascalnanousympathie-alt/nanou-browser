@@ -25,8 +25,27 @@ BILLING_ENV_PREFIXES = ("NANOU_PAPI_", "NANOU_PRODUCTION_BILLING_")
 
 OWNER_ONLY_ENV = CONFIG_KEYS + (
     "NANOU_AGENT_API_KEY", "NANOU_DATABASE_URL", "NANOU_BROWSER_CDP_URL",
-    "NANOU_LLM_API_KEY",
+    "NANOU_LLM_API_KEY", "NANOU_OAUTH_REQUEST_OFFLINE_ACCESS",
 )
+
+
+def _public_oauth_settings(env):
+    renewal = env.get("NANOU_PUBLIC_OAUTH_REQUEST_OFFLINE_ACCESS", "false")
+    if renewal not in ("true", "false"):
+        raise ValueError("Use true or false for public renewal discovery.")
+    return PublicOAuthSettings(
+        *(env[k].strip() for k in PUBLIC_CONFIG_KEYS),
+        quota_admin_claim=env.get("NANOU_PUBLIC_OAUTH_ADMIN_EMAIL_CLAIM") or None,
+        request_offline_access=renewal == "true",
+    )
+
+
+def _browser_limits(env):
+    capacity = int(env.get("NANOU_PUBLIC_MAX_ACCOUNTS", "2"))
+    idle = int(env.get("NANOU_PUBLIC_IDLE_SECONDS", "1800"))
+    if capacity < 1 or idle < 60:
+        raise ValueError("Invalid public browser capacity or timeout.")
+    return {"max_accounts": capacity, "idle_seconds": idle}
 
 
 def create_app():
@@ -35,13 +54,14 @@ def create_app():
     if any(key.startswith(BILLING_ENV_PREFIXES) and value for key, value in os.environ.items()):
         raise RuntimeError("Merchant configuration must not be present in the public sandbox worker.")
     if (any(os.environ.get(k) for k in OWNER_ONLY_ENV) or
-            any(k.startswith("NANOU_CREDENTIAL_") and value for k, value in os.environ.items())):
+            any(k.startswith(("NANOU_CREDENTIAL_", "NANOU_PRIVATE_")) and value
+                for k, value in os.environ.items())):
         raise RuntimeError("Owner configuration must not be present in the public sandbox worker.")
     if os.name != "posix" or os.geteuid() == 0:
         raise RuntimeError("Public sandbox requires a separate non-root worker.")
     try:
-        settings = PublicOAuthSettings(*(os.environ[k].strip() for k in PUBLIC_CONFIG_KEYS),
-            quota_admin_claim=os.environ.get("NANOU_PUBLIC_OAUTH_ADMIN_EMAIL_CLAIM") or None)
+        settings = _public_oauth_settings(os.environ)
+        limits = _browser_limits(os.environ)
         origins = frozenset(x.strip() for x in os.environ["NANOU_PUBLIC_TEST_ORIGINS"].split(",") if x.strip())
         # Validate before connecting to any database or starting a browser.
         PublicBrowserPool(origins)
@@ -67,7 +87,7 @@ def create_app():
             PublicOAuthVerifier(settings, quota_ledger=ledger if settings.quota_admin_claim else None),
             SandboxTenantGate(ledger),
             lambda: PublicBrowserPool(origins), owner_settings=None, cloud=cloud,
-            generalist=os.environ.get("NANOU_PUBLIC_GENERALIST_ENABLED") == "true",
+            generalist=os.environ.get("NANOU_PUBLIC_GENERALIST_ENABLED") == "true", **limits,
         )
         return app
     except Exception:

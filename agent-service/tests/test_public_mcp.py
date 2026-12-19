@@ -405,6 +405,7 @@ def test_manual_lease_blocks_all_model_access_and_requires_separate_approval(env
         assert lease["expires_in_seconds"] == 60
         calls = list(env.pools[0].calls)
         before = used(env.ledger, "user-a")
+        assert "error" in call(c, a, "browser_session_status")
         for name in ("browser_session_status", "browser_snapshot", "browser_form_controls",
                      "browser_navigate", "browser_scroll", "browser_screenshot", "browser_session_close"):
             args = {"session_id": sid}
@@ -465,3 +466,231 @@ def test_manual_close_failure_stays_quarantined(env, keys, monkeypatch):
         monkeypatch.setattr(pool, "close_all", original)
         assert c.portal.call(env.runtime.end_manual, ctx, sid, lease["lease_id"])["closed"]
         assert pool.closed
+
+
+def test_sandbox_liveness_has_no_account_data_or_side_effects(env):
+    with client(env) as c:
+        r = c.get("/healthz")
+        assert r.status_code == 200 and r.json() == {"status": "ok"}
+        assert r.headers["cache-control"] == "no-store"
+        head = c.head("/healthz")
+        assert head.status_code == 200 and not head.content
+        assert c.post("/healthz").status_code == 404
+        assert not env.pools
+
+
+def test_public_renewal_is_explicit_and_does_not_replace_api_access(keys, tmp_path):
+    from dataclasses import replace
+    import public_entrypoint as entry
+
+    params = {name: getattr(CONFIG, name.removeprefix("NANOU_PUBLIC_OAUTH_").lower())
+              for name in entry.PUBLIC_CONFIG_KEYS}
+    flag = "NANOU_PUBLIC_OAUTH_REQUEST_OFFLINE_ACCESS"
+    assert entry._public_oauth_settings(params).requested_scopes() == [CONFIG.scope]
+    with pytest.raises(ValueError):
+        entry._public_oauth_settings({**params, flag: "yes"})
+    with pytest.raises(ValueError):
+        replace(CONFIG, request_offline_access="true")
+    with pytest.raises(ValueError):
+        replace(CONFIG, scope="offline_access")
+    config = entry._public_oauth_settings({**params, flag: "true"})
+    verifier = PublicOAuthVerifier(config)
+
+    async def jwks():
+        return {"keys": [keys[1]]}
+
+    verifier._fetch_jwks = jwks
+    ledger = SandboxLedger(tmp_path / "renew.sqlite", pro_price_mga=25000)
+    app, _, _ = create_public_mcp_app(
+        verifier, SandboxTenantGate(ledger), lambda: FakePool([]), owner_settings=OWNER_CONFIG)
+    with client(SimpleNamespace(app=app)) as c:
+        for suffix in ("", "/mcp"):
+            meta = c.get("/.well-known/oauth-protected-resource" + suffix)
+            assert meta.status_code == 200
+            assert meta.json()["scopes_supported"] == [CONFIG.scope, "offline_access"]
+        denied = rpc(c, None, "tools/list", status=401)
+        assert denied.headers["www-authenticate"] == config.challenge()
+        assert f'scope="{CONFIG.scope} offline_access"' in config.challenge()
+        rpc(c, issue(keys, scope="offline_access"), "tools/list", status=401)
+        rpc(c, issue(keys, **{CONFIG.user_access_claim: False}), "tools/list", status=401)
+        for scope in (CONFIG.scope, CONFIG.scope + " offline_access"):
+            assert rpc(c, issue(keys, scope=scope), "tools/list")["result"]["tools"]
+
+
+@pytest.mark.parametrize("name", [
+    "NANOU_PRIVATE_PROFILE_ENABLED", "NANOU_PRIVATE_WORKSPACE_ENABLED",
+    "NANOU_OAUTH_REQUEST_OFFLINE_ACCESS",
+])
+def test_public_worker_refuses_inherited_private_settings(monkeypatch, name):
+    import public_entrypoint as entry
+    monkeypatch.setenv("NANOU_PUBLIC_SANDBOX_ONLY", "true")
+    monkeypatch.setenv(name, "true")
+    with pytest.raises(RuntimeError, match="Owner configuration"):
+        entry.create_app()
+
+
+def test_resume_after_renewal_only_returns_current_tenants_handle(env, keys):
+    first = issue(keys, "user-a", jti="initial")
+    renewed = issue(keys, "user-a", jti="renewal", gty="refresh_token")
+    second = issue(keys, "user-b")
+    with client(env) as c:
+        a = call(c, first, "browser_session_create", url="https://example.com/a")["session_id"]
+        assert call(c, second, "browser_session_status") == {"status": "no_active_session"}
+        b = call(c, second, "browser_session_create", url="https://example.com/b")["session_id"]
+        assert a != b
+        rpc(c, issue(keys, iat=1, exp=2), "tools/list", status=401)
+        for identity, own, other in ((renewed, a, b), (second, b, a)):
+            assert call(c, identity, "browser_session_status") == {
+                "session_id": own, "status": "connected"}
+            assert "error" in call(c, identity, "browser_session_status", session_id=other)
+        assert used(env.ledger, "user-a") == used(env.ledger, "user-b") == 1
+        env.runtime.gate.release(TenantContext(account_id(CONFIG.issuer, "user-a")), "session", a)
+        before = list(env.pools[0].calls)
+        assert "error" in call(c, renewed, "browser_session_status")
+        assert env.pools[0].calls == before
+        assert call(c, second, "browser_session_close", session_id=b)["closed"]
+        assert call(c, second, "browser_session_status") == {"status": "no_active_session"}
+
+
+async def _invoke_as(runtime, subject, name="browser_session_status", **args):
+    marker = PRINCIPAL.set(TenantContext(account_id(CONFIG.issuer, subject)))
+    try:
+        return await runtime.invoke(name, args)
+    finally:
+        PRINCIPAL.reset(marker)
+
+
+def test_accounts_progress_independently_and_same_account_waits(env, monkeypatch):
+    runtime = env.runtime
+
+    async def exercise():
+        entered, release = asyncio.Event(), asyncio.Event()
+        real_create = FakePool.create
+
+        async def slow_create(pool, url):
+            if url.endswith("/slow"):
+                entered.set()
+                await release.wait()
+            return await real_create(pool, url)
+
+        monkeypatch.setattr(FakePool, "create", slow_create)
+        slow = asyncio.create_task(_invoke_as(
+            runtime, "user-a", "browser_session_create", url="https://example.com/slow"))
+        await asyncio.wait_for(entered.wait(), 3)
+        waiting = asyncio.create_task(_invoke_as(runtime, "user-a"))
+        fast = await asyncio.wait_for(_invoke_as(
+            runtime, "user-b", "browser_session_create", url="https://example.com/fast"), 3)
+        assert "session_id" in fast and not waiting.done()
+        b = TenantContext(account_id(CONFIG.issuer, "user-b"))
+        assert (await runtime.human_status(b))["session_id"] == fast["session_id"]
+        assert "error" in await _invoke_as(runtime, "user-b", session_id=env.pools[0].id)
+        # Maintenance must skip even an apparently stale operation in flight.
+        runtime._slots[account_id(CONFIG.issuer, "user-a")].last_used -= 4000
+        await runtime._expire()
+        assert not env.pools[0].closed
+        release.set()
+        first = await slow
+        assert await waiting == {"status": "connected", "session_id": first["session_id"]}
+        assert first["session_id"] != fast["session_id"]
+        assert not runtime._turns
+        await runtime.shutdown()
+        assert all(p.closed for p in env.pools)
+
+    asyncio.run(exercise())
+
+
+def test_creation_reserves_capacity_before_ledger_and_reclaims_idle_slots(env, monkeypatch):
+    runtime = env.runtime
+    runtime.max_accounts = 1
+
+    async def exercise():
+        entered, resume = asyncio.Event(), asyncio.Event()
+        real_thread = asyncio.to_thread
+
+        async def pause_authorization(func, *args, **kw):
+            if func == runtime.gate.authorize and not entered.is_set():
+                entered.set()
+                await resume.wait()
+            return await real_thread(func, *args, **kw)
+
+        monkeypatch.setattr(asyncio, "to_thread", pause_authorization)
+
+        async def create(subject):
+            return await _invoke_as(runtime, subject, "browser_session_create", url="https://example.com/")
+
+        pending = asyncio.create_task(create("user-a"))
+        await asyncio.wait_for(entered.wait(), 3)
+        assert "capacity" in (await create("user-b"))["error"]
+        assert not env.pools
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert not runtime._creating and not runtime._turns
+        resume.set()
+        assert "session_id" in await create("user-b")
+        assert "capacity" in (await create("user-a"))["error"]
+        runtime._slots[account_id(CONFIG.issuer, "user-b")].last_used -= 4000
+        assert "session_id" in await create("user-a")
+        assert env.pools[0].closed and len(runtime._slots) == 1
+        assert used(env.ledger, "user-a") == used(env.ledger, "user-b") == 1
+        await runtime.shutdown()
+
+    asyncio.run(exercise())
+
+
+def test_shutdown_drains_owner_and_refuses_queued_work(env, monkeypatch):
+    runtime = env.runtime
+
+    async def exercise():
+        entered, resume = asyncio.Event(), asyncio.Event()
+        create = FakePool.create
+
+        async def block(pool, url):
+            entered.set()
+            await resume.wait()
+            return await create(pool, url)
+
+        monkeypatch.setattr(FakePool, "create", block)
+        running = asyncio.create_task(_invoke_as(
+            runtime, "user-a", "browser_session_create", url="https://example.com/"))
+        await asyncio.wait_for(entered.wait(), 3)
+        queued = [asyncio.create_task(_invoke_as(runtime, "user-a")) for _ in range(8)]
+        await asyncio.sleep(0)
+        assert "queue" in (await _invoke_as(runtime, "user-a"))["error"]
+        queued.pop().cancel()
+        stop = asyncio.create_task(runtime.shutdown())
+        await asyncio.sleep(0)
+        assert not stop.done() and not env.pools[0].closed
+        assert "shutting down" in (await _invoke_as(runtime, "user-b"))["error"]
+        resume.set()
+        assert "session_id" in await running
+        assert all("shutting down" in r["error"] for r in await asyncio.gather(*queued))
+        await asyncio.wait_for(stop, 3)
+        assert env.pools[0].closed and not runtime._turns and not runtime._slots
+
+    asyncio.run(exercise())
+
+
+def test_worker_capacity_and_idle_time_follow_explicit_settings(env):
+    from public_entrypoint import _browser_limits
+    from public_runtime import PublicSandboxRuntime
+    assert _browser_limits({}) == {"max_accounts": 2, "idle_seconds": 1800}
+    limits = _browser_limits({"NANOU_PUBLIC_MAX_ACCOUNTS": "6", "NANOU_PUBLIC_IDLE_SECONDS": "5400"})
+    runtime = PublicSandboxRuntime(env.runtime.gate, lambda: FakePool(env.pools), **limits)
+    assert runtime.max_accounts == 6 and runtime.idle_seconds == 5400
+    for k, v in (("MAX_ACCOUNTS", "0"), ("MAX_ACCOUNTS", "-1"),
+                 ("IDLE_SECONDS", "59"), ("IDLE_SECONDS", "unlimited")):
+        with pytest.raises(ValueError):
+            _browser_limits({"NANOU_PUBLIC_" + k: v})
+
+    async def exercise():
+        sessions = await asyncio.gather(*[
+            _invoke_as(runtime, f"user-{i}", "browser_session_create", url="https://example.com/")
+            for i in range(6)])
+        assert len({s["session_id"] for s in sessions}) == 6
+        slot = runtime._slots[account_id(CONFIG.issuer, "user-0")]
+        slot.last_used -= 3600
+        assert (await _invoke_as(runtime, "user-0"))["status"] == "connected"
+        await runtime.shutdown()
+
+    asyncio.run(exercise())

@@ -21,6 +21,28 @@ modify the Auth0 tenant, merchant, plugin visibility, deployment or credentials.
   cleared afterwards. Host/origin validation remains enabled. No owner
   REST endpoints or static bearer fallback are mounted.
 
+### Renewal and recovery
+
+Renewal is off by default. To test it, set
+`NANOU_PUBLIC_OAUTH_REQUEST_OFFLINE_ACCESS=true` on both the dedicated public
+worker and its separate Auth0 post-login Action. The issuer must support grant
+metadata, rotating refresh tokens and offline access for this client and API.
+Use the dedicated sandbox issuer, never the owner Preview settings. Confirm
+consent and test a refresh after expiry before treating it as available.
+
+Discovery and the authorization challenge then request `offline_access`
+alongside the required API scope. The Action marks the interactive code grant
+with the intended resource and checks the marker, tenant, client, resource
+and user on refresh. Missing markers fail closed. Older unmarked grants need
+a new interactive authorization. The MCP worker only verifies access tokens.
+
+After a transport reconnect, call `browser_session_status` without an ID.
+It returns only the caller's validated live handle and `connected`, or
+`no_active_session` if there is no live slot. A manual lease, quarantine
+or missing ownership binding prevents recovery. A worker restart still ends
+the live browser. Recovery never imports cookies or opens a billable session.
+The unauthenticated GET or HEAD `/healthz` checks process liveness only.
+
 ## Browser dispatch and quota
 
 The new sandbox registers exactly eight existing browser tools: session create,
@@ -29,9 +51,12 @@ The existing owner source inventory remains 32, and the installed preview is
 unchanged. These are not eight additional product tools.
 
 Each verified account has its own BrowserPool and at most one browser session.
-The local sandbox allows two active account pools by default (hard maximum
-four), with globally serialized operations, bounded call time, idle expiry and
-quarantine for uncertain cleanup. Every normal session operation requires both
+Independent accounts run concurrently. Up to eight pending operations for
+the same account wait in order for up to 15 seconds each. Human and model
+calls use the same account lock. A blocked call never holds another
+account's lock. Opening a browser reserves capacity before authorization.
+Idle cleanup skips running calls and quarantines uncertain cleanup.
+Every normal session operation requires both
 the live owner mapping and the durable ownership gate. The account is chosen
 from the verified request principal, not the requested session ID.
 
@@ -66,6 +91,13 @@ values in Git or chat:
 - NANOU_PUBLIC_DATABASE_URL: dedicated sandbox database (not owner/merchant DB)
 - NANOU_PUBLIC_TEST_ORIGINS: comma-separated canonical HTTPS test origins
 - NANOU_PUBLIC_TEST_PRICE_MGA: synthetic quote only, not the approved Pro price
+- `NANOU_PUBLIC_MAX_ACCOUNTS` sets the concurrent browser budget per worker
+  (default 2, positive integer). Size it for the worker's measured CPU and
+  memory. The prior four-pool ceiling no longer applies.
+- `NANOU_PUBLIC_IDLE_SECONDS` sets idle expiry (default 1800, minimum 60).
+  Human control retains its independent lease expiry. Hosting sleep, shutdown
+  and resource limits can end a session sooner. Use one worker until shared
+  session routing is available.
 
 Only after the isolated worker and provider policy have been reviewed should
 the local factory be launched (uvicorn public_entrypoint:create_app
@@ -81,8 +113,9 @@ Tests use synthetic signed JWTs, actual FastMCP/ASGI tools/list and tools/call
 transport, synthetic browser page adapters, SQLite and a separately initialized
 PostgreSQL sandbox when explicitly selected. They verify request identity,
 wrong-token rejection, exact tool inventory, cross-account denial, charging
-before dispatch, cleanup, quota exhaustion and restart-safe usage. They do not
-exercise a real identity-provider login or real Chromium instance. Browser
+before dispatch, cleanup, quota exhaustion and restart-safe usage. A separate
+Chromium suite exercises session recovery with a renewed synthetic identity,
+manual takeover and isolation. It does not test live provider login. Browser
 sessions remain ephemeral; durable ownership and usage do not restore cookies.
 
 Next P0 gates: actual dedicated OAuth consent/provider configuration; approved

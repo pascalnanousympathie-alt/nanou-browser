@@ -25,12 +25,17 @@ class PublicOAuthSettings:
     scope: str
     user_access_claim: str
     quota_admin_claim: str | None = None
+    request_offline_access: bool = False
 
     def __post_init__(self):
         # Reuse the established fixed-resource, client and scope validation;
         # the placeholder is NOT an accepted owner or a public principal.
         OAuthSettings(self.issuer, self.jwks_url, self.resource,
                       "not-an-owner-public-settings", self.client_id, self.scope)
+        if self.scope == "offline_access" or type(self.request_offline_access) is not bool:
+            raise ValueError("Offline access cannot replace the public API permission.")
+        if self.request_offline_access and len(self.resource) > 255:
+            raise ValueError("The resource exceeds the grant marker limit.")
         _https_url(self.user_access_claim)
         resource = urlsplit(self.resource)
         claim = urlsplit(self.user_access_claim)
@@ -49,12 +54,16 @@ class PublicOAuthSettings:
         p = urlsplit(self.resource)
         return f"{p.scheme}://{p.netloc}/.well-known/oauth-protected-resource/mcp"
 
+    def requested_scopes(self):
+        return [self.scope, "offline_access"] if self.request_offline_access else [self.scope]
+
     def metadata(self):
         return {"resource": self.resource, "authorization_servers": [self.issuer],
-                "scopes_supported": [self.scope], "bearer_methods_supported": ["header"]}
+                "scopes_supported": self.requested_scopes(), "bearer_methods_supported": ["header"]}
 
     def challenge(self):
-        return f'Bearer resource_metadata="{self.metadata_url}", scope="{self.scope}"'
+        scopes = " ".join(self.requested_scopes())
+        return f'Bearer resource_metadata="{self.metadata_url}", scope="{scopes}"'
 
     def require_separate_from_owner(self, owner: OAuthSettings | None):
         if owner is not None and (self.issuer == owner.issuer or

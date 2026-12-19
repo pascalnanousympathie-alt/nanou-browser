@@ -12,12 +12,22 @@ exports.onExecutePostLogin = async (event, api) => {
   if (url.protocol !== "https:" || url.pathname !== "/mcp" || url.username ||
       url.password || url.search || url.hash || url.port || resource !== url.origin + "/mcp") return;
   if (event.tenant?.id !== tenant || event.client?.client_id !== client ||
-      event.resource_server?.identifier !== resource ||
-      event.transaction?.protocol !== "oidc-basic-profile" ||
-      !Array.isArray(event.transaction.response_type) ||
-      event.transaction.response_type.length !== 1 || event.transaction.response_type[0] !== "code") return;
+      event.resource_server?.identifier !== resource) return;
   const user = event.user;
   if (typeof user?.user_id !== "string" || !user.user_id || user.user_id.endsWith("@clients")) return;
+  const tx = event.transaction;
+  const codeGrant = tx?.protocol === "oidc-basic-profile" &&
+    Array.isArray(tx.response_type) && tx.response_type.length === 1 && tx.response_type[0] === "code";
+  const renewal = config.NANOU_PUBLIC_OAUTH_REQUEST_OFFLINE_ACCESS === "true";
+  // Only the Action can set this non-sensitive grant marker. Never copy claims
+  // from request parameters or user metadata. Recheck current identity each time.
+  const marker = "nanou_public_code_v1";
+  const refresh = renewal && tx?.protocol === "oauth2-refresh-token" &&
+    event.refresh_token?.metadata?.[marker] === resource;
+  if (!codeGrant && !refresh) return;
+  if (renewal && resource.length <= 255 && typeof api.refreshToken?.setMetadata === "function") {
+    api.refreshToken.setMetadata(marker, resource);
+  }
   api.accessToken.setCustomClaim(url.origin + "/claims/user_access", true);
   // Only the primary, unlinked Google identity from the exact configured
   // social connection may supply an email claim. Never use metadata,

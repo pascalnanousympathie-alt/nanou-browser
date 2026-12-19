@@ -42,3 +42,38 @@ test("linked or mismatched identity, unverified email and metadata cannot grant 
     e=>{e.user.identities[0].isSocial=false},
   ]){const e=fixture();mutate(e);assert.deepEqual(await claims(e),{[origin+"/claims/user_access"]:true});}
 });
+
+test("opt-in renewal requires the marker from an interactive code grant", async () => {
+  const code = fixture();
+  code.secrets.NANOU_PUBLIC_OAUTH_REQUEST_OFFLINE_ACCESS = "true";
+  const marker = {};
+  await onExecutePostLogin(code, {
+    accessToken: {setCustomClaim() {}},
+    refreshToken: {setMetadata(k, v) { marker[k] = v; }}
+  });
+  assert.deepEqual(marker, {nanou_public_code_v1: origin + "/mcp"});
+  const renew = () => ({
+    ...structuredClone(code),
+    transaction: {protocol: "oauth2-refresh-token"},
+    refresh_token: {metadata: {...marker}}
+  });
+  assert.deepEqual(await claims(renew()), await claims(code));
+  const changedIdentity = renew();
+  changedIdentity.user.email_verified = false;
+  assert.deepEqual(await claims(changedIdentity), {[origin + "/claims/user_access"]: true});
+  for (const mutate of [
+    e => { delete e.refresh_token; },
+    e => { e.refresh_token.metadata = {}; e.user.user_metadata = marker; },
+    e => { e.refresh_token.metadata.nanou_public_code_v1 = "https://other.example/mcp"; },
+    e => { e.secrets.NANOU_PUBLIC_OAUTH_REQUEST_OFFLINE_ACCESS = "false"; },
+    e => { e.transaction.protocol = "oauth2-password"; },
+    e => { e.client.client_id = "different-client"; },
+    e => { e.tenant.id = "different-tenant"; },
+    e => { e.resource_server.identifier = "https://other.example/mcp"; },
+    e => { e.user.user_id = "machine@clients"; }
+  ]) {
+    const e = renew();
+    mutate(e);
+    assert.deepEqual(await claims(e), {});
+  }
+});
