@@ -129,6 +129,9 @@ jobs:
           "$pg_bin/pg_ctl" -D "$base/data" -l "$base/server.log" -o "-k $base/socket -h '' -p 54572" -w start
           NANOU_CI_RESTART_PHASE=restore python -m pytest -q --tb=short -p no:cacheprovider "$target"
 
+      - name: Validate tenant isolation and encrypted restart over verified PostgreSQL TLS
+        run: python agent-service/ci/check_preprod_tls.py
+
   image:
     if: github.repository == 'pascalnanousympathie-alt/nanou-browser' && github.event.repository.private == false
     runs-on: ubuntu-24.04

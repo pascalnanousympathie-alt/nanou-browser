@@ -1,0 +1,83 @@
+"""Profile-only backend for a synthetic preproduction check. No owner tables."""
+import os
+import re
+from contextlib import contextmanager
+
+import psycopg
+from commercial_store import SandboxLedger, _account
+from postgres_sandbox import _LedgerConnection
+from psycopg.conninfo import conninfo_to_dict
+from tenant_policy import TenantContext
+
+DATABASE = "nanou_browser_sandbox_preprod"
+ROLE = "nanou_preprod_profiles"
+
+
+def connection_options(env):
+    """Use only the pinned direct Neon hostname and the preprovisioned role."""
+    try:
+        host = env["NANOU_QA_DB_HOST"]
+        dsn = env["NANOU_QA_DATABASE_URL"]
+        if (not re.fullmatch(r"ep-[a-z0-9-]+\.[a-z0-9.-]+\.neon\.tech", host)
+                or not dsn.startswith(("postgres://", "postgresql://")) or len(dsn) > 4096):
+            raise ValueError
+        cfg = conninfo_to_dict(dsn)
+        if (set(cfg) - {"host", "user", "password", "dbname", "port", "sslmode", "channel_binding",
+                        "sslrootcert"} or cfg.get("host") != host or cfg.get("port", "5432") != "5432"
+                or cfg.get("dbname") != DATABASE or cfg.get("user") != ROLE or not cfg.get("password")
+                or cfg.get("sslmode") not in ("require", "verify-full")
+                or cfg.get("sslrootcert", "system") != "system"
+                or cfg.get("channel_binding", "require") != "require"):
+            raise ValueError
+        return dict(cfg, sslmode="verify-full", sslrootcert="system", channel_binding="require",
+                    port=5432, connect_timeout=8, application_name="nanou-isolation-check")
+    except (KeyError, TypeError, ValueError, psycopg.Error):
+        raise ValueError("Dedicated TLS connection required.") from None
+
+
+def check_connection(conn):
+    if not conn.pgconn.ssl_in_use:
+        raise ValueError("TLS required.")
+    conn.execute("SET LOCAL statement_timeout = '8s'")
+    conn.execute("SET LOCAL lock_timeout = '3s'")
+    conn.execute("SET LOCAL search_path = pg_catalog, preview_profiles")
+    role = conn.execute("""
+        SELECT current_user,current_database(),rolsuper,rolcreaterole,rolcreatedb,rolbypassrls,
+               rolreplication,rolinherit,
+               has_schema_privilege(current_user,'preview_profiles','CREATE'),
+               has_database_privilege(current_user,current_database(),'CREATE'),
+               EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid),
+               (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='preview_profiles' AND c.relname IN ('accounts','sandbox_encrypted_profiles')
+                AND c.relrowsecurity AND c.relforcerowsecurity AND c.relowner<>r.oid)
+          FROM pg_roles r WHERE r.rolname=current_user""").fetchone()
+    if role != (ROLE, DATABASE, False, False, False, False, False, False, False, False, False, 2):
+        raise ValueError("Wrong profile role or row isolation missing.")
+
+
+class ScopedProfileLedger(SandboxLedger):
+    """Bind scope on every new transaction. Only trusted server code supplies ctx.
+
+    RLS catches missing filters. This is not a boundary against arbitrary SQL
+    by a compromised backend. Never accept connection or SQL parameters over HTTP.
+    """
+    def __init__(self, ctx, env=None):
+        if not isinstance(ctx, TenantContext):
+            raise TypeError("Verified account required.")
+        self.owner = ctx.account
+        self._settings = connection_options(os.environ if env is None else env)
+
+    @contextmanager
+    def _connection(self):
+        with psycopg.connect(**self._settings) as conn:
+            check_connection(conn)
+            conn.execute("SELECT set_config('nanou.verified_account', %s, true)", (self.owner,))
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (self.owner,))
+            yield _LedgerConnection(conn)
+
+    _transaction = _connection
+
+    def _ensure_account(self, db, owner):
+        if _account(owner) != self.owner:
+            raise ValueError("Profile unavailable.")
+        super()._ensure_account(db, owner)

@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS sandbox_encrypted_profiles (
 
 class SandboxProfileStore:
     def __init__(self, ledger: SandboxLedger, *, keys: dict[str, bytes],
-                 active_key: str, test_origins: frozenset[str], consent: ProfileConsentRegistry):
+                 active_key: str, test_origins: frozenset[str], consent: ProfileConsentRegistry,
+                 initialize: bool = True):
         if not isinstance(ledger, SandboxLedger):
             raise TypeError("A dedicated sandbox ledger is required.")
         if not isinstance(keys, dict) or not 1 <= len(keys) <= 4:
@@ -58,8 +59,15 @@ class SandboxProfileStore:
         self.active_key = active_key
         self.test_origins = test_origins
         self._ciphers = {key_id: AESGCM(key) for key_id, key in keys.items()}
+        if type(initialize) is not bool:
+            raise ValueError("Explicit schema initialization mode required.")
         with ledger._transaction() as db:
-            db.execute(SCHEMA)
+            if initialize:
+                db.execute(SCHEMA)
+            else:
+                # The hosted test role can use only pre-provisioned tables.
+                db.execute("SELECT owner_id,profile_id,origin,expires_at,key_id,nonce,ciphertext "
+                           "FROM sandbox_encrypted_profiles LIMIT 0")
 
     @staticmethod
     def _owner(ctx):
