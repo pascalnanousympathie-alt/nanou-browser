@@ -80,13 +80,13 @@ class PapiSandboxCheckout:
         if not good:
             raise ValueError("Invalid sandbox checkout URL.")
 
-    def _post(self, order):
+    def _post(self, order, *, probe=False):
         body = {
             "amount": order["amount_mga"], "currency": "MGA", "displayCurrency": "MGA",
             "reference": order["reference"], "provider": order["provider"],
             "clientName": "Nanou Sandbox QA", "description": "Nanou Browser sandbox checkout QA",
             "validDuration": 1, "testReason": "Internal sandbox verification",
-            "paymentTester": "MERCHANT_DEV",
+            "paymentTester": "MERCHANT_DEV", "isTestMode": True,
         }
         if self._notification_url is not None:
             body["notificationUrl"] = self._notification_url
@@ -118,7 +118,17 @@ class PapiSandboxCheckout:
             token = data.get("notificationToken")
             if not isinstance(token, str) or not 16 <= len(token) <= 128:
                 raise ValueError("Invalid checkout token.")
-            self._validate_url(data.get("paymentLink"), order["provider"])
+            if data.get("isTestMode", True) is not True:
+                raise ValueError("Non-test payment form refused.")
+            if probe and order["provider"] == "BRED":
+                # A card form must stay on Papi. Never navigate to it here.
+                url = urlsplit(data.get("paymentLink") or "")
+                if (url.scheme != "https" or url.netloc != "payment-form.papi.mg"
+                        or not url.path.lower().startswith("/" + self._shop_code.lower() + "/payments/")
+                        or url.fragment or url.query not in ("", "lang=fr", "lang=en")):
+                    raise ValueError("Invalid hosted form.")
+            else:
+                self._validate_url(data.get("paymentLink"), order["provider"])
             return data["paymentLink"], token
         except (httpx.HTTPError, ValueError):
             raise ValueError("Sandbox checkout unavailable; reconcile by read-back.") from None
@@ -126,14 +136,24 @@ class PapiSandboxCheckout:
     def create(self, ledger, owner, request_key, provider, now):
         if not isinstance(provider, str) or provider not in MOBILE:
             raise ValueError("Unsupported sandbox mobile provider.")
+        return self._issue(ledger, owner, request_key, provider, now, probe=False)
+
+    def probe_hosted_form(self, ledger, owner, request_key, provider, now):
+        if provider not in MOBILE | {"BRED"}:
+            raise ValueError("Unsupported form.")
+        self._issue(ledger, owner, request_key, provider, now, probe=True)
+
+    def _issue(self, ledger, owner, request_key, provider, now, *, probe):
         intent = ledger.create_intent(owner, request_key, provider, now)
         order = ledger.claim_sandbox_checkout(owner, intent["reference"], now)
-        link, token = self._post(order)
+        link, token = self._post(order, probe=True) if probe else self._post(order)
         # The POST response alone is not proof of a sandbox shop.
         readback = self._reader(order["reference"])
         rb_token = readback.get("notificationToken")
         if not isinstance(rb_token, str) or not hmac.compare_digest(token.encode(), rb_token.encode()):
             raise ValueError("Sandbox checkout token mismatch.")
         ledger.bind_sandbox_readback(owner, order["reference"], readback)
+        if probe:
+            return None
         # The token remains internal. Do not log the returned URL or share publicly.
         return {**order, "payment_url": link, "link_status": "ACTIVE"}

@@ -3,6 +3,7 @@
 Only the health endpoint is reachable before credentials are provisioned.
 Never mount the owner server or accept production payment mode.
 """
+import json
 import os
 
 
@@ -31,6 +32,8 @@ def create_app():
             if scope.get("path") == "/healthz" and scope.get("method") == "GET":
                 code = 200
                 body = b'{"mode":"active","sandbox":true}' if app is not None else b'{"mode":"disabled","sandbox":true}'
+                if app is not None and hasattr(app, "qa"):
+                    body = json.dumps({"mode": "active", "sandbox": True, "qa": app.qa}).encode()
             elif app is None:
                 code, body = 503, b'{"ok":false}'
             else:
