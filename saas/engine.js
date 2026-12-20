@@ -40,19 +40,27 @@ export function payment(a,order,paid,t=now()){
  const o=a.orders.find(x=>x.id===order);check(o,'Order missing',404);
  if(o.status!=='pending')return false;
  o.status=paid?'paid':'failed';o.settled=t;
- if(paid){a.plan=o.plan;a.end=t+(o.annual?365:30)*86400000;a.active=o.id}
+ if(paid){const from=a.plan===o.plan?Math.max(a.end,t):t;a.plan=o.plan;a.end=from+(o.annual?365:30)*86400000;a.active=o.id}
  return true
 }
 export function refund(a,id){
  const o=a.orders.find(x=>x.id===id);check(o?.status==='paid','Not refundable',409);
- o.status='refunded';if(a.active===id){a.plan=0;a.end=0;a.active=null}
+ o.status='refunded';o.refundedAt=now();if(a.active===id){a.plan=0;a.end=0;a.active=null}
 }
 export async function mutate(db,id,fn){
  for(let i=0;i<12;i++){
   const row=await db.prepare('SELECT rev,payload FROM accounts WHERE id=?').bind(id).first();check(row,'Account unavailable',401);
   const a=JSON.parse(row.payload),value=fn(a);
-  const r=await db.prepare('UPDATE accounts SET rev=rev+1,payload=? WHERE id=? AND rev=?').bind(JSON.stringify(a),id,row.rev).run();
-  if(r.meta.changes)return value
+  if(await db.commit(id,JSON.parse(row.payload),a,row.rev))return value
  }
  check(false,'Write conflict',409)
+}
+export function quote(cfg,plan,annual,code=''){
+ check(Number.isInteger(plan)&&plan>=1&&plan<=3&&typeof annual==='boolean')
+ check(typeof code==='string'&&code.length<=24)
+ const amount=cfg.plans[plan].price*(annual?1200:100)
+ if(!code)return amount
+ const promo=cfg.promos?.find(x=>x.code===code.toUpperCase()&&x.until>now())
+ check(promo,'Invalid or expired coupon',422)
+ return Math.round(amount*(100-promo.percent)/100)
 }

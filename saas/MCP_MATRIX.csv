@@ -1,0 +1,33 @@
+tool,parameters,missing_auth,invalid_auth,schema
+browser_open_ui,session_id,401,401,valid
+browser_search,query max_results recency category,401,401,valid
+browser_fetch,url max_chars,401,401,valid
+browser_fetch_many,urls max_chars,401,401,valid
+browser_session_create,url,401,401,valid
+browser_session_status,session_id,401,401,valid
+browser_navigate,session_id url,401,401,valid
+browser_snapshot,session_id,401,401,valid
+browser_click,session_id target,401,401,valid
+browser_fill,session_id target value,401,401,valid
+browser_press,session_id target key,401,401,valid
+browser_wait,session_id seconds,401,401,valid
+browser_back,session_id,401,401,valid
+browser_form_controls,session_id,401,401,valid
+browser_select,session_id target option,401,401,valid
+browser_check,session_id target checked,401,401,valid
+browser_scroll,session_id direction pixels,401,401,valid
+browser_screenshot,session_id,401,401,valid
+browser_session_close,session_id,401,401,valid
+browser_tabs_list,session_id,401,401,valid
+browser_tab_create,session_id url,401,401,valid
+browser_tab_switch,session_id tab_id,401,401,valid
+browser_tab_close,session_id tab_id,401,401,valid
+browser_reload,session_id,401,401,valid
+browser_find_text,session_id query,401,401,valid
+browser_resize_viewport,session_id width height,401,401,valid
+browser_credential_status,,401,401,valid
+browser_fill_saved_login,session_id credential_id,401,401,valid
+browser_run_task,goal start_url max_steps,401,401,valid
+browser_start_task,goal start_url session_id max_steps,401,401,valid
+browser_task_status,run_id,401,401,valid
+browser_task_cancel,run_id,401,401,valid

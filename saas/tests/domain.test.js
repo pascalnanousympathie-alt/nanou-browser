@@ -82,3 +82,69 @@ test('owner credits audited, suspended administrator blocked',async()=>{
  assert.equal((await manage({action:'suspend'})).status,200)
  assert.equal((await req(db,'admin',t)).status,403)
 })
+test('PayPal sandbox order binding, settlement and refund checks',async()=>{
+ const {verifyOrder,enabled}=await import('../paypal.js')
+ assert.equal(enabled(env),false)
+ const o={provider:'paypal',id:uid(),amount:500,currency:'usd',remote:'EXAMPLE'}
+ const amount={currency_code:'USD',value:'5.00'}
+ const unit={amount,reference_id:o.id,invoice_id:o.id,custom_id:'qa'}
+ const order={id:o.remote,purchase_units:[unit],status:'APPROVED'}
+ assert.equal(verifyOrder(o,'qa',order),'pending')
+ assert.throws(()=>verifyOrder(o,'someone',order))
+ assert.throws(()=>verifyOrder({...o,amount:100},'qa',order))
+ unit.payments={captures:[{id:'capture',status:'COMPLETED',amount}]}
+ order.status='COMPLETED'
+ assert.equal(verifyOrder(o,'qa',order),'paid')
+ unit.payments.captures[0].status='REFUNDED'
+ assert.equal(verifyOrder({...o,intent:'capture'},'qa',order),'refunded')
+})
+test('SQLite rejects replay beyond display history and keeps balance',async()=>{
+ const db=await storage(),key=uid();await insert(db,reset(fresh()))
+ await mutate(db,'test',a=>reserve(a,cfg,'search',key))
+ await mutate(db,'test',a=>{settle(a,key,true);a.events=[]})
+ await assert.rejects(mutate(db,'test',a=>reserve(a,cfg,'search',key)),/Duplicate/)
+ await mutate(db,'test',a=>assert.equal(a.used,1))
+ await db.close()
+})
+test('OAuth cancellation consumes state and rejects replay',async()=>{
+ const db=await storage(),origin='https://preview.invalid',options={ORIGIN:origin,GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:uid()}
+ const start=await service(new Request(origin+'/api/google'),options,db)
+ const state=new URL(start.headers.get('location')).searchParams.get('state'),cookie=start.headers.get('set-cookie').split(';')[0]
+ const cancel=()=>service(new Request(origin+'/api/callback?error=access_denied&state='+state,{headers:{cookie}}),options,db)
+ assert.equal((await cancel()).status,303)
+ assert.equal((await cancel()).status,400)
+ await db.close()
+})
+test('expired login and two sessions, logout prevents reuse',async()=>{
+ const db=await storage(),first=await login(db),second=await login(db)
+ const uid=(await (await req(db,'me',first)).json()).account.id
+ await db.prepare('UPDATE access SET expiry=? WHERE uid=?').bind(1,uid).run()
+ assert.equal((await req(db,'devices',first)).status,401)
+ assert.equal((await req(db,'devices',second)).status,200)
+ await req(db,'logout',second,{})
+ assert.equal((await req(db,'devices',second)).status,401)
+ await db.close()
+})
+test('per-user movement history and duplicate subscription renewal',async()=>{
+ const db=await storage(),first=await login(db),second=await login(db)
+ const id=(await (await req(db,'me',first)).json()).account.id
+ await mutate(db,id,a=>{const key=uid();reserve(a,cfg,'search',key);settle(a,key,true,null,20)})
+ assert.equal((await (await req(db,'ledger',first)).json()).length,1)
+ assert.deepEqual(await (await req(db,'ledger',second)).json(),[])
+ const a=fresh();a.plan=2;a.end=1000;a.orders=[{id:'renew',status:'pending',plan:2}]
+ payment(a,'renew',true,900);payment(a,'renew',true,901)
+ assert.equal(a.end,1000+30*86400000)
+ await db.close()
+})
+test('server pricing, owner-only discount, withdrawal and tamper rejection',async()=>{
+ const db=await storage(),s=await login(db),t=await login(db)
+ const owner={...env,NANOU_OWNER_ID:(await (await req(db,'me',s)).json()).account.id}
+ const offer={plan:2,annual:false,promo:'TEST25'}
+ const change=(cookie,percent)=>service(new Request(env.ORIGIN+'/api/admin',{method:'POST',body:JSON.stringify({action:'promo',code:offer.promo,percent,reason:'Sandbox'}),headers:{origin:env.ORIGIN,'content-type':'application/json',cookie}}),owner,db)
+ assert.equal((await change(t,25)).status,403)
+ assert.equal((await change(s,25)).status,200)
+ assert.equal((await (await req(db,'quote',t,{...offer,amount:1})).json()).amount,1125)
+ assert.equal((await change(s,0)).status,200)
+ assert.equal((await req(db,'quote',t,offer)).status,422)
+ await db.close()
+})

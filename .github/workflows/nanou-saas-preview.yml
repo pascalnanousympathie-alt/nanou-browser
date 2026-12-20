@@ -1,0 +1,45 @@
+name: Nanou SaaS preview checks
+on:
+  push:
+    branches: [preview/nanou-saas-20261220]
+    paths: ['saas/**', '.github/workflows/nanou-saas-preview.yml']
+permissions:
+  contents: read
+concurrency:
+  group: nanou-saas-preview
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: saas
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check && npm run build && npm test
+      - name: PostgreSQL concurrency and restart
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          bash tests/postgres.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet -r ../agent-service/requirements.txt
+      - run: python tests/agent.py
+      - name: Test public page through guarded MCP
+        run: |
+          python -m playwright install chromium
+          python tests/agent.py
+        env:
+          NANOU_QA_HTTPS: https://example.org/
+      - name: UI and login checks
+        run: |
+          export CHROME="$(command -v google-chrome)"
+          node tests/browser.mjs && node tests/local.mjs

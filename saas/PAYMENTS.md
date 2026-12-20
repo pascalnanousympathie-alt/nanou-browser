@@ -4,7 +4,7 @@ Les montants sont provisoires, en USD. Ne pas activer le commerce. Les coûts de
 
 ## Intégration de test
 
-billing.js sépare la création du checkout et la réception des événements du moteur de droits. Seul Stripe en mode test est codé. Cela ne confirme aucune éligibilité marchande locale. Le checkout carte couvre 30 jours ou 365 jours à douze mensualités, sans prélèvement récurrent. Les retours navigateur ne délivrent aucun droit. Un abandon peut rester en attente jusqu’à expiration.
+billing.js sépare la création du checkout et la réception des événements du moteur de droits. Le mode Stripe est complété par PayPal Sandbox dans paypal.js. Voir PAYMENT_STATUS.md. Cela ne confirme aucune éligibilité marchande locale. Le checkout carte couvre 30 jours ou 365 jours à douze mensualités, sans prélèvement récurrent. Les retours navigateur ne délivrent aucun droit. Un abandon peut rester en attente jusqu’à expiration.
 
 Configurer uniquement un webhook de test sur /api/webhook avec checkout.session.completed, checkout.session.expired, checkout.session.async_payment_failed et charge.refunded. Garder le corps brut pour la signature. Contrôler la référence, le montant, la devise et l’état relu côté serveur. Tester succès, refus, doublon, expiration et remboursement intégral dans le bac à sable officiel avant utilisation. Le remboursement est constaté, jamais déclenché par le portail. Pas de devises MGA ou EUR actives.
 
