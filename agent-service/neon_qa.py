@@ -18,7 +18,7 @@ from tenant_policy import SandboxTenantGate, TenantContext
 
 UI = Path(__file__).with_name("neon_qa_ui")
 CHATGPT = "https://chatgpt.com/oauth/client.json"
-SCOPES = frozenset({"openid", "offline_access"})
+SCOPES = frozenset({"openid", "email", "offline_access"})
 
 
 @dataclass(frozen=True)

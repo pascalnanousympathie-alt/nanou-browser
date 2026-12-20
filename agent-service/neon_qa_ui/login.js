@@ -31,7 +31,7 @@ async function start() {
   if (redirect.href !== callback || one("client_id") !== cfg.client || one("resource") !== cfg.resource ||
       cfg.resource !== location.origin + "/mcp" || redirect.origin !== "https://chatgpt.com" ||
       redirect.username || redirect.password || !scopes.includes("openid") ||
-      scopes.some(x => !["openid", "offline_access"].includes(x))) return fail();
+      scopes.some(x => !["openid", "email", "offline_access"].includes(x))) return fail();
 
   const auth = createAuthClient(cfg.issuer);
   const { data } = await auth.getSession();
@@ -57,6 +57,7 @@ async function start() {
   if (hosts.some(host => host !== "chatgpt.com")) return fail();
   el("heading").textContent = "Homena alalana ve i ChatGPT?";
   el("message").textContent = "Afaka mampiasa ny navigateur andrana amin’ny anaranao i ChatGPT." +
+    (scopes.includes("email") ? " Afaka mahazo ny adiresy mailakao i ChatGPT hanamarinana ny kaontinao." : "") +
     (scopes.includes("offline_access") ? " Afaka manavao ny fidirana na tsy eo aza ianao." : "");
   el("client").textContent = client.client_name || cfg.client;
   el("hosts").textContent = hosts.join(", ");

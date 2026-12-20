@@ -45,11 +45,15 @@ def test_neon_pilot_separate_policy(provider):
     verify = qa.NeonPilotVerifier(PILOT)
     for aud in (ORIGIN + "/mcp", [ORIGIN + "/mcp"], [ISSUER + "/oauth2/userinfo", ORIGIN + "/mcp"]):
         assert asyncio.run(verify.authenticate(provider(aud=aud))).account == ALICE
+    # ChatGPT adds OIDC email. It is never an account identifier.
+    oidc = {"scope": "openid email offline_access", "email": "fixture@example.org"}
+    assert asyncio.run(verify.authenticate(provider(**oidc))).account == ALICE
+    assert asyncio.run(verify.authenticate(provider(sub="charlie", **oidc))) is None
     assert not asyncio.run(verify.verify(provider()))
     for bad in [
         {"iss": ISSUER + "/"}, {"sub": "unknown"}, {"aud": "https://owner.example.org/mcp"},
         {"aud": [ORIGIN + "/mcp", "https://other.example.org"]}, {"scope": "offline_access"},
-        {"scope": "openid email"}, {"azp": "other"}, {"client_id": qa.CHATGPT + ".invalid"},
+        {"scope": "openid profile"}, {"azp": "other"}, {"client_id": qa.CHATGPT + ".invalid"},
         {"exp": 1}, {"exp": int(time.time()) + 7200}, {"client_id": None},
     ]:
         assert asyncio.run(verify.authenticate(provider(**bad))) is None
