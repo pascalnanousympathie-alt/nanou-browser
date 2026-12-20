@@ -5,6 +5,7 @@ WORKDIR /app
 COPY agent-service/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY agent-service/*.py /app/
+COPY agent-service/account_ui /app/account_ui
 COPY agent-service/browser_ui.html /app/browser_ui.html
 COPY agent-service/migrations /app/migrations
 COPY agent-service/sandbox_migrations /app/sandbox_migrations

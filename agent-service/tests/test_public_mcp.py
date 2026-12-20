@@ -752,3 +752,35 @@ def test_worker_capacity_and_idle_time_follow_explicit_settings(env):
         await runtime.shutdown()
 
     asyncio.run(exercise())
+
+
+def test_prepaid_refund_across_mcp_reconnection(env, keys):
+    """Existing entitlements work after renewal without a purchase route in MCP."""
+    from account_qa import fixture_purchase
+    from sandbox_account import install, request_help, record_test_refund
+    from tenant_policy import TenantContext
+    now = datetime.now(timezone.utc)
+    a = TenantContext(account_id(CONFIG.issuer, "user-a"))
+    b = TenantContext(account_id(CONFIG.issuer, "user-b"))
+    install(env.ledger)
+    with client(env) as c:
+        sid = call(c, issue(keys), "browser_session_create", url="https://example.com/")["session_id"]
+        env.ledger.consume(b.account,now)
+        with env.ledger._transaction() as db:
+            db.execute("UPDATE monthly_usage SET used=1000 WHERE account_id IN (?,?)",(a.account,b.account))
+        assert "quota" in call(c,issue(keys),"browser_snapshot",session_id=sid)["error"].lower()
+        ref = fixture_purchase(env.ledger,a,now)
+        fresh = issue(keys,jti=str(uuid4()))
+        assert call(c,fresh,"browser_session_status")["session_id"] == sid
+        assert "error" not in call(c,fresh,"browser_snapshot",session_id=sid)
+        assert "quota" in call(c,issue(keys,subject="user-b"),"browser_session_create",
+                               url="https://example.com/")["error"].lower()
+        names = {t["name"] for t in rpc(c,fresh,"tools/list")["result"]["tools"]}
+        assert not any(any(w in name for w in ("checkout","wallet","payment")) for name in names)
+        request_help(env.ledger,a,"refund",ref,now)
+        with env.ledger._transaction() as db:
+            pay,amount=db.execute("SELECT payment_reference,amount_mga FROM sandbox_orders WHERE reference=?",(ref,)).fetchone()
+        record_test_refund(env.ledger,a,ref,dict(sandbox=True,status="REFUNDED",currency="MGA",
+                                               amount=amount,payment=pay),now)
+        assert "quota" in call(c,fresh,"browser_snapshot",session_id=sid)["error"].lower()
+        assert call(c,fresh,"browser_session_close",session_id=sid)["closed"]

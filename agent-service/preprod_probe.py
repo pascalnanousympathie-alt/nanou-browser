@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import psycopg
 from commercial_store import SandboxLedger, account_id
+from account_qa import account_ui_check
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from preprod_mcp_check import ISSUER, fixture_mcp
@@ -67,7 +68,7 @@ async def browsers(result):
     a, b = SUBJECTS
     with TemporaryDirectory() as folder:
         gate = SandboxTenantGate(SandboxLedger(folder + "/fixture.sqlite", pro_price_mga=25000))
-        async with fixture_mcp(gate, _FixedPage) as (runtime, open_pair):
+        async with fixture_mcp(gate, _FixedPage) as (runtime, open_pair, resume_with_grant):
             start = time.monotonic()
             result["chromium"] = "running"
             result["mcp_simulated_reconnect"] = "running"
@@ -82,10 +83,16 @@ async def browsers(result):
                 require("error" in other_result)
                 page = await _invoke(runtime, actor, "browser_snapshot", session_id=own)
                 require("Preproduction fixture" in page.get("text", ""))
-            lease = await runtime.begin_manual(a, one)
-            require("error" in await _invoke(runtime, a, "browser_session_status"))
             first = runtime._slots[a.account].pool
             second = runtime._slots[b.account].pool
+            result["web_wallet_fixture"] = "running"
+            await account_ui_check(first._browser, gate.ledger, a, b)
+            result["web_wallet_fixture"] = "pass"
+            result["mcp_grant_fixture"] = "running"
+            await resume_with_grant(one)
+            result["mcp_grant_fixture"] = "pass"
+            lease = await runtime.begin_manual(a, one)
+            require("error" in await _invoke(runtime, a, "browser_session_status"))
             await first.get(one).page.evaluate("v => localStorage.setItem('check',v)", PREFERENCE)
             require(await second.get(two).page.evaluate("localStorage.getItem('check')") is None)
             state = await first.capture_demo(one, ORIGIN)

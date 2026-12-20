@@ -117,6 +117,21 @@ async def fixture_mcp(gate, pool_factory):
         _require(gate.ledger.usage(owner, datetime.now(UTC))["used"] == 1)
         return before
 
+    async def resume_with_grant(sid):
+        # A prepaid grant is created out of band by the isolated portal fixture.
+        # This new client only exercises existing browser tools.
+        owner = account_id(ISSUER, "a")
+        current = datetime.now(UTC)
+        before = gate.ledger.usage(owner, current)
+        _require(before["plan"] == "pro" and before["remaining"] is None)
+        _require(gate.ledger.usage(account_id(ISSUER, "b"), current)["plan"] == "free")
+        async with client() as c:
+            auth = identity("a", renewed=True)
+            _require((await tool(c, auth, "browser_session_status"))["session_id"] == sid)
+            page = await tool(c, auth, "browser_snapshot", session_id=sid)
+            _require("Preproduction fixture" in page.get("text", ""))
+        _require(gate.ledger.usage(owner, current)["used"] == before["used"] + 1)
+
     async def open_pair(site):
         pair = await asyncio.gather(open_session("a", site, True), open_session("b", site, False),
                                     return_exceptions=True)
@@ -124,4 +139,4 @@ async def fixture_mcp(gate, pool_factory):
         return pair
 
     async with app.inner.router.lifespan_context(app.inner):
-        yield runtime, open_pair
+        yield runtime, open_pair, resume_with_grant

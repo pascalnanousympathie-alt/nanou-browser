@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="mg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kaontiko · Nanou Browser</title>
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js" defer></script>
+</head>
+<body>
+<header><strong>Nanou Browser</strong><span>Sandbox · Tsy misy vola tena izy</span></header>
+<main>
+<h1>Kaontiko</h1>
+<p>Jereo ny fampiasanao sy ny profil voatahiry. Fidio izay tianao hovaina.</p>
+<p id="notice" role="status" aria-live="polite">Eo am-panamarinana ny kaonty…</p>
+<div class="grid" id="account" hidden>
+<section><h2>Fampiasana</h2>
+<b id="plan"></b><p id="usage"></p><progress id="meter" aria-label="Asa efa natao"></progress>
+<p id="valid"></p><p>Tapitra ho azy ny fe-potoana. Tsy misy prélèvement automatique.</p>
+<button id="reload">Havaozy</button></section>
+<section><h2>Paiement andrana</h2>
+<p id="offer"></p>
+<label for="provider">Mobile Money</label>
+<select id="provider"><option value="MVOLA">MVola</option><option value="ORANGE_MONEY">Orange Money</option><option value="AIRTEL_MONEY">Airtel Money</option></select>
+<button id="checkout" disabled>Sokafy Papi Sandbox</button>
+<p>Ny karatra BRED dia ampiasaina ao amin’ny pejy voaaron’i Papi ihany. Tsy misokatra eto.</p></section>
+<section class="wide"><h2>Tantara sy reçus</h2><div id="history"></div></section>
+<section><h2>Wallet andrana</h2><p>Ethereum Sepolia irery. Tsy hangataka sonia, clé na fandefasana vola izahay.</p>
+<button id="connect">Connect Wallet</button><button id="disconnect" hidden>Esory eto</button>
+<p id="wallet" role="status">Tsy mifandray</p>
+<label for="asset">Devise testnet</label><select id="asset"><option>ETH</option><option>USDC</option><option>EURC</option></select>
+<button id="quote" disabled>Omano ny faktiora andrana</button><p id="chain"></p>
+<div id="invoices"></div></section>
+<section><h2>Profil sy tsiambaratelo</h2><div id="profiles"></div>
+<p>Manala ny kopia voatahiry ny famafana profil. Tsy mamafa ny kaontinao amin’ny tranonkala niaviany izany.</p>
+<button id="erase">Hangataka famafana angona</button></section>
+<section class="wide"><h2>Fanampiana</h2>
+<p>Azonao atao ny mangataka fanamarinana amin’ny reçu iray. Misoratra ho fangatahana izany mandra-pisian’ny fanapahan-kevitra.</p>
+<button id="support">Hangataka fanampiana</button><p id="requests"></p></section>
+</div></main></body></html>
