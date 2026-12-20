@@ -1,0 +1,6 @@
+__pycache__/
+*.sqlite*
+.env*
+.venv/
+node_modules/
+Nanou-Preview.html
