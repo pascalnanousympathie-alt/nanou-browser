@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="mg">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nanou Browser · QA</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f6;color:#102f43;font:17px/1.5 system-ui,sans-serif;display:grid;min-height:100svh;place-items:center;padding:18px}
+main{width:min(100%,490px);border:1px solid #d5e2e7;border-radius:24px;padding:clamp(22px,5vw,38px);background:white;box-shadow:0 18px 55px #1538490c}
+header{display:flex;gap:10px;align-items:center;font-weight:700}b{background:#103446;color:white;border-radius:10px;padding:5px 12px}small{margin-left:auto;color:#14695d;background:#e3f6ef;padding:4px 9px;border-radius:7px}
+h1{font-size:1.65rem;line-height:1.25;margin:1.4em 0 .5em}p,dd{color:#465d6b}dl{font-size:.9rem;border-top:1px solid #ddd;padding-top:12px}dt{font-weight:600}dd{margin:0 0 12px;overflow-wrap:anywhere}
+button{background:#08665b;color:#fff;font:inherit;font-weight:600;border:0;border-radius:10px;padding:13px 16px;cursor:pointer;width:100%;margin-top:8px}button:disabled{opacity:.6}button#deny{color:#103446;background:#eef3f6}footer{font-size:.85rem;color:#526471;margin-top:24px}
+</style>
+<main>
+<header><b>N</b> Nanou Browser <small>Free · QA</small></header>
+<h1 id="heading">Fidirana manokana</h1>
+<p role="status" id="message">Sokafy avy ao amin’ny connexion Nanou Browser QA ao ChatGPT ity pejy ity.</p>
+<dl id="details" hidden><dt>Application</dt><dd id="client"></dd><dt>Hiverenana</dt><dd id="hosts"></dd><dt>Serivisy</dt><dd id="resource"></dd><dt>Fahazoan-dalana</dt><dd id="scopes"></dd></dl>
+<button id="google" hidden>Hiditra amin’ny Google</button>
+<button id="allow" hidden>Manaiky</button>
+<button id="deny" hidden>Tsy manaiky</button>
+<footer>Pejy andrana ihany no azon’ny navigateur sokafana. Tsy misy fandoavam-bola.</footer>
+<noscript>Mila JavaScript ity fidirana ity.</noscript>
+</main>
+<script src="/qa-login.js" defer></script>
+</html>

@@ -1,0 +1,19 @@
+FROM node:24-bookworm-slim AS ui
+WORKDIR /ui
+COPY agent-service/neon_qa_ui/package*.json ./
+RUN npm ci --no-audit --no-fund --ignore-scripts
+COPY agent-service/neon_qa_ui/login.js ./
+RUN ./node_modules/.bin/esbuild login.js --bundle --minify --platform=browser --outfile=/build/qa-login.js
+
+FROM mcr.microsoft.com/playwright/python:v1.55.0-noble
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+WORKDIR /app
+COPY agent-service/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY agent-service/*.py /app/
+COPY agent-service/browser_ui.html /app/browser_ui.html
+COPY agent-service/neon_qa_ui/login.html /app/neon_qa_ui/login.html
+COPY --from=ui /build/qa-login.js /app/neon_qa_ui/qa-login.js
+USER pwuser
+EXPOSE 8080
+CMD ["uvicorn","neon_qa:create_app","--factory","--host","0.0.0.0","--port","8080","--no-access-log"]
