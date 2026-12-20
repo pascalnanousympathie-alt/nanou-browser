@@ -14,8 +14,8 @@ for any wider deployment.
 Use one free Render web service with agent-service/Dockerfile.neon-qa,
 the repo root as build context, automatic deployments disabled, and /healthz.
 Set NANOU_NEON_QA_ONLY=true and NANOU_QA_ISSUER to the dedicated branch's
-Auth base URL. RENDER_EXTERNAL_URL provides the public origin. Set
-NANOU_QA_ACCOUNTS privately to one or two comma-separated account IDs from
+Auth base URL. RENDER_EXTERNAL_URL provides the public origin. Keep the service locked by leaving NANOU_QA_ACCOUNTS unset for discovery tests.
+After explicit approval, set NANOU_QA_ACCOUNTS privately to one or two comma-separated account IDs from
 commercial_store.account_id using this issuer and individually approved
 immutable Neon user IDs. Never authorize by email, login domain or a client
 parameter. Only Google login is used. Keep localhost and password login off.

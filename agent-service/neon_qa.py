@@ -36,9 +36,9 @@ class Pilot:
         if self.client != CHATGPT and not re.fullmatch(
                 r"https://chatgpt\.com/oauth/[a-zA-Z0-9_-]{1,160}/client\.json", self.client):
             raise ValueError("Pin one ChatGPT client metadata document.")
-        if (not isinstance(self.accounts, frozenset) or not 1 <= len(self.accounts) <= 2
+        if (not isinstance(self.accounts, frozenset) or len(self.accounts) > 2
                 or any(not re.fullmatch("[a-f0-9]{64}", x) for x in self.accounts)):
-            raise ValueError("Pin one or two verified QA accounts.")
+            raise ValueError("Invalid QA account list.")
 
     def oauth(self):
         # Standard metadata only. The Neon policy below uses a signed, pinned
@@ -57,7 +57,7 @@ class NeonPilotVerifier(PublicOAuthVerifier):
     async def authenticate(self, token):
         # No owner fallback. Use the bounded HTTPS key cache and a single Ed25519
         # policy for this provider only. No symmetric or caller-provided keys.
-        if not isinstance(token, str) or not 1 <= len(token) <= 16384 or token.count(".") != 2:
+        if not self.pilot.accounts or not isinstance(token, str) or not 1 <= len(token) <= 16384 or token.count(".") != 2:
             return None
         try:
             header = jwt.get_unverified_header(token)
@@ -125,7 +125,9 @@ class PilotApp:
                 "style-src 'unsafe-inline'; script-src 'self'; connect-src 'self' " + self.pilot.issuer + "/"
             ),
         }
-        if path == "/auth/config":
+        if not self.pilot.accounts and path != "/auth/config":
+            response = JSONResponse({"status": "QA sign-in is disabled."}, status_code=403, headers=headers)
+        elif path == "/auth/config":
             response = JSONResponse({"issuer": self.pilot.issuer, "client": self.pilot.client,
                                      "resource": self.pilot.origin + "/mcp"}, headers=headers)
         else:
@@ -142,8 +144,11 @@ def create_app():
                    and v for k, v in env.items())
             or env.get("DATABASE_URL")):
         raise RuntimeError("Clean, separate non-root QA worker required.")
+    # Provision discovery before any invitation is transferred. An unconfigured
+    # service cannot sign anyone in or retrieve a signing key on their behalf.
+    pins = env.get("NANOU_QA_ACCOUNTS", "")
     pilot = Pilot(env["NANOU_QA_ISSUER"], env["RENDER_EXTERNAL_URL"], env.get("NANOU_QA_CLIENT", CHATGPT),
-                  frozenset(env["NANOU_QA_ACCOUNTS"].split(",")))
+                  frozenset(pins.split(",")) if pins else frozenset())
     directory = TemporaryDirectory(prefix="nanou-qa-")
     ledger = SandboxLedger(Path(directory.name) / "pilot.sqlite", pro_price_mga=25000)
     mcp, _, _ = create_public_mcp_app(NeonPilotVerifier(pilot), SandboxTenantGate(ledger),

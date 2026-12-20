@@ -56,7 +56,7 @@ def test_neon_pilot_separate_policy(provider):
     assert asyncio.run(verify.authenticate("invalid")) is None
     for bad in ({"origin": "https://owner.onrender.com"}, {"issuer": "https://other.example.org/"},
                 {"client": "https://chatgpt.com.other.example/oauth/client.json"},
-                {"accounts": frozenset()}, {"accounts": frozenset({"bad"})}):
+                {"accounts": frozenset({"bad"})}):
         with pytest.raises(ValueError):
             replace(PILOT, **bad)
 
@@ -78,6 +78,14 @@ def test_invite_only_qa_mcp(monkeypatch, provider):
         asyncio.run(qa.DemoPage()._approved_url("https://example.org/other"))
     pools = []
     monkeypatch.setattr(qa, "DemoPage", lambda: FakePool(pools))
+    monkeypatch.delenv("NANOU_QA_ACCOUNTS")
+    with TestClient(qa.create_app(), base_url=ORIGIN) as locked:
+        assert locked.get("/healthz").status_code == 200
+        assert locked.get("/.well-known/oauth-protected-resource/mcp").json() == PILOT.oauth().metadata()
+        assert locked.get("/auth/login").status_code == 403
+        rpc(locked, provider(), "tools/list", status=401)
+        assert not pools
+    monkeypatch.setenv("NANOU_QA_ACCOUNTS", ALICE)
     app = qa.create_app()
     with TestClient(app, base_url=ORIGIN) as c:
         for url in ("/", "/auth/login", "/auth/consent", "/auth/config"):
