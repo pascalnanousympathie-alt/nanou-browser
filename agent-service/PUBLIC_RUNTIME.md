@@ -130,6 +130,20 @@ No cloud deployment, actual OAuth provider configuration or real checkout is
 part of this change. A production implementation also needs bounded database
 pooling, per-tenant rate limits, resource budgets and independent review.
 
+## Free QA gate
+
+Run `python agent-service/ci/preview_gate.py` for one bounded read of the QA
+health endpoint. The default path never contacts a payment service or imports
+the merchant client. The startup probe uses two independent Free identities
+with no paid grants, and checks exactly one opening and one snapshot per user.
+A dropped reply, recovery, status calls and denied cross-account access must
+not add usage. Loss of the third test page must release its slot while the
+other user's browser stays available. The test continues to require a verified
+TLS database, encrypted profiles and a completed restore and revocation.
+A saved checkpoint alone is incomplete. The separate commercial fixtures
+remain opt-in for local tests. A passing QA probe does not validate real
+external OAuth identities or publication.
+
 ## Verification scope
 
 Tests use synthetic signed JWTs, actual FastMCP/ASGI tools/list and tools/call

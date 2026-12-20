@@ -1,5 +1,6 @@
 """Single, read-only gate for the free Preview. No login, polling, or message delivery."""
 from datetime import datetime, timezone
+import json
 import sys
 
 import httpx
@@ -7,7 +8,7 @@ import httpx
 ENDPOINTS = {"qa":"https://nanou-browser-preprod-qa.onrender.com/healthz",
              "papi":"https://nanou-browser-papi-sandbox.onrender.com/healthz"}
 CHECKS = ("tls_role","profile_batch","chromium","isolation","encrypted_roundtrip",
-          "mcp_simulated_reconnect","web_wallet_fixture","mcp_grant_fixture","browser_queue")
+          "mcp_simulated_reconnect","free_access","browser_queue","lost_page_recovery")
 
 
 def check(name, result):
@@ -38,10 +39,27 @@ def check(name, result):
     return "invalid"
 
 
-def main():
+def strict_health_json(raw):
+    def unique(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("Duplicate health field.")
+            obj[key] = value
+        return obj
+
+    def reject(_):
+        raise ValueError("Non-finite health field.")
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=reject)
+
+
+def main(*, include_payment_sandbox=False):
     failure=False
     with httpx.Client(trust_env=False,follow_redirects=False,timeout=12) as http:
-        for name,url in ENDPOINTS.items():
+        targets = ("qa", "papi") if include_payment_sandbox else ("qa",)
+        for name in targets:
+            url = ENDPOINTS[name]
             try:
                 with http.stream("GET",url,headers={"Accept-Encoding":"identity"}) as res:
                     if res.status_code!=200 or res.headers.get("content-encoding","identity")!="identity":
@@ -51,12 +69,15 @@ def main():
                         if len(body)+len(chunk)>8192:
                             raise ValueError()
                         body.extend(chunk)
-                    from papi_sandbox_readback import strict_json
-                    label=check(name,strict_json(bytes(body)))
+                    if name == "qa":
+                        label = check(name, strict_health_json(bytes(body)))
+                    else:
+                        from papi_sandbox_readback import strict_json
+                        label = check(name, strict_json(bytes(body)))
             except Exception:
                 label="unavailable"
             print(datetime.now(timezone.utc).isoformat(),name,label)
-            failure |= label not in ("restored","mobile_test_ok")
+            failure |= label != ("restored" if name == "qa" else "mobile_test_ok")
     return int(failure)
 
 

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import psycopg
 from commercial_store import SandboxLedger, account_id
-from account_qa import account_ui_check
+from datetime import UTC, datetime
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from preprod_mcp_check import ISSUER, fixture_mcp
@@ -63,7 +63,7 @@ async def _invoke(runtime, ctx, name, **args):
         PRINCIPAL.reset(marker)
 
 
-async def browsers(result):
+async def browsers(result, *, include_commercial_fixtures=False):
     """Two simultaneous synthetic users, with the same browser isolation as the sandbox."""
     a, b = SUBJECTS
     with TemporaryDirectory() as folder:
@@ -85,12 +85,25 @@ async def browsers(result):
                 require("Preproduction fixture" in page.get("text", ""))
             first = runtime._slots[a.account].pool
             second = runtime._slots[b.account].pool
-            result["web_wallet_fixture"] = "running"
-            await account_ui_check(first._browser, gate.ledger, a, b)
-            result["web_wallet_fixture"] = "pass"
-            result["mcp_grant_fixture"] = "running"
-            await resume_with_grant(one)
-            result["mcp_grant_fixture"] = "pass"
+            # Both clients must have worked without an entitlement. Each
+            # account opened one browser and read one snapshot. Reconnect,
+            # status and the rejected cross-account read must not add usage.
+            result["free_access"] = "running"
+            now = datetime.now(UTC)
+            for actor in (a, b):
+                usage = gate.ledger.usage(actor.account, now)
+                require(usage["plan"] == "free" and usage["used"] == 2
+                        and usage["remaining"] is not None)
+            result["free_access"] = "pass"
+            # Separate local-only fixtures. No URL or request may enable them.
+            if include_commercial_fixtures:
+                from account_qa import account_ui_check
+                result["web_wallet_fixture"] = "running"
+                await account_ui_check(first._browser, gate.ledger, a, b)
+                result["web_wallet_fixture"] = "pass"
+                result["mcp_grant_fixture"] = "running"
+                await resume_with_grant(one)
+                result["mcp_grant_fixture"] = "pass"
             lease = await runtime.begin_manual(a, one)
             require("error" in await _invoke(runtime, a, "browser_session_status"))
             await first.get(one).page.evaluate("v => localStorage.setItem('check',v)", PREFERENCE)
