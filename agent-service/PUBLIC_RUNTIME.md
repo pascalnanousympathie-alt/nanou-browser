@@ -43,6 +43,13 @@ or missing ownership binding prevents recovery. A worker restart still ends
 the live browser. Recovery never imports cookies or opens a billable session.
 The unauthenticated GET or HEAD `/healthz` checks process liveness only.
 
+If Chromium exits, its page closes or its renderer crashes, the next owner
+turn or maintenance pass cleans up that slot. A successful cleanup makes
+`browser_session_status` return `no_active_session`. Opening a replacement
+requires a new explicit request. A transport timeout alone does not close a
+page. Manual control retains its lease and an uncertain teardown keeps its
+slot quarantined. No page action is automatically replayed.
+
 ### Staying connected during manual control
 
 The optional local browser connector also accepts an empty argument object

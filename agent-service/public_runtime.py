@@ -96,6 +96,12 @@ class PublicSandboxRuntime:
     def _expired(self, slot):
         if slot.manual is not None and not slot.quarantined:
             return slot.manual.expired()
+        # The owner turn serializes teardown. Do not evict a live page for
+        # an HTTP error, interrupted transport, or uncertain prior cleanup.
+        if not slot.quarantined and slot.session_id:
+            lost = getattr(slot.pool, "session_lost", None)
+            if lost is not None and lost(slot.session_id) is True:
+                return True
         return time.monotonic() - slot.last_used >= self.idle_seconds
 
     @asynccontextmanager

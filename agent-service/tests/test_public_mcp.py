@@ -784,3 +784,81 @@ def test_prepaid_refund_across_mcp_reconnection(env, keys):
                                                amount=amount,payment=pay),now)
         assert "quota" in call(c,fresh,"browser_snapshot",session_id=sid)["error"].lower()
         assert call(c,fresh,"browser_session_close",session_id=sid)["closed"]
+
+
+def test_lost_browser_releases_capacity_without_implicit_creation(env):
+    runtime = env.runtime
+    runtime.max_accounts = 1
+
+    async def exercise():
+        try:
+            old = await _invoke_as(runtime, "user-a", "browser_session_create", url="https://example.com/")
+            pool = env.pools[0]
+            pool.session_lost = lambda sid: sid == old["session_id"]
+            before = used(env.ledger, "user-a")
+            assert await _invoke_as(runtime, "user-a") == {"status": "no_active_session"}
+            assert pool.closed and len(env.pools) == 1
+            assert used(env.ledger, "user-a") == before
+            assert "error" in await _invoke_as(runtime, "user-a", session_id=old["session_id"])
+            next_user = await _invoke_as(runtime, "user-b", "browser_session_create", url="https://example.com/")
+            assert next_user["session_id"] != old["session_id"]
+            assert await _invoke_as(runtime, "user-a") == {"status": "no_active_session"}
+        finally:
+            await runtime.shutdown()
+
+    asyncio.run(exercise())
+
+
+def test_transient_browser_error_and_manual_lease_do_not_release_capacity(env):
+    runtime = env.runtime
+
+    async def exercise():
+        try:
+            owner = TenantContext(account_id(CONFIG.issuer, "user-a"))
+            sid = (await _invoke_as(runtime, "user-a", "browser_session_create", url="https://example.com/"))["session_id"]
+            pool = env.pools[0]
+            original = pool.status
+
+            async def interrupted(_):
+                raise TimeoutError
+
+            pool.session_lost = lambda _: False
+            pool.status = interrupted
+            assert "error" in await _invoke_as(runtime, "user-a")
+            pool.status = original
+            assert (await _invoke_as(runtime, "user-a"))["session_id"] == sid
+            lease = await runtime.begin_manual(owner, sid)
+            pool.session_lost = lambda _: True
+            assert "error" in await _invoke_as(runtime, "user-a")
+            assert not pool.closed
+            assert (await runtime.end_manual(owner, sid, lease["lease_id"]))["closed"]
+        finally:
+            await runtime.shutdown()
+
+    asyncio.run(exercise())
+
+
+def test_lost_page_with_uncertain_cleanup_remains_quarantined(env):
+    runtime = env.runtime
+
+    async def exercise():
+        try:
+            sid = (await _invoke_as(runtime, "user-a", "browser_session_create", url="https://example.com/"))["session_id"]
+            pool = env.pools[0]
+            close = pool.close_all
+
+            async def interrupted():
+                raise TimeoutError
+
+            pool.session_lost = lambda _: True
+            pool.close_all = interrupted
+            assert "error" in await _invoke_as(runtime, "user-a")
+            assert runtime._slots[account_id(CONFIG.issuer, "user-a")].quarantined
+            assert "error" in await _invoke_as(runtime, "user-a", "browser_session_create", url="https://example.com/")
+            assert len(env.pools) == 1
+            pool.close_all = close
+            assert (await _invoke_as(runtime, "user-a", "browser_session_close", session_id=sid))["closed"]
+        finally:
+            await runtime.shutdown()
+
+    asyncio.run(exercise())

@@ -333,3 +333,33 @@ def test_profile_after_service_restart(tmp_path, verifier, keys):
                     c.portal.call(runtime.human_restore, context("restart-a"), pid, ORIGIN, store)
                 assert len(pools) == 1
         assert pools and all(pool._browser is None for pool in pools)
+
+
+def test_mcp_recovers_after_page_close_and_browser_exit(tmp_path, verifier, keys):
+    """Distinguish an offline page from a lost browser using real Chromium."""
+    ledger = SandboxLedger(tmp_path / "lost-page.sqlite", pro_price_mga=25000)
+    pools = []
+
+    def factory():
+        pool = FixturePool(frozenset({ORIGIN}))
+        pools.append(pool)
+        return pool
+
+    app, _, runtime = create_public_mcp_app(
+        verifier, SandboxTenantGate(ledger), factory, owner_settings=OWNER_CONFIG, max_accounts=1)
+    actor = issue(keys, "recovery-user")
+    with TestClient(app, base_url=MCP_ORIGIN) as client:
+        for index, event in enumerate(("page", "browser"), start=1):
+            sid = call(client, actor, "browser_session_create", url=ORIGIN + "/")["session_id"]
+            pool = pools[-1]
+            page = pool.get(sid).page
+            client.portal.call(page.context.set_offline, True)
+            assert call(client, actor, "browser_session_status") == {"session_id": sid, "status": "connected"}
+            client.portal.call(page.context.set_offline, False)
+            assert "Synthetic browser validation" in call(client, actor, "browser_snapshot", session_id=sid)["text"]
+            before = used(ledger, "recovery-user")
+            client.portal.call(page.close if event == "page" else pool._browser.close)
+            assert call(client, actor, "browser_session_status") == {"status": "no_active_session"}
+            assert not runtime._slots and len(pools) == index
+            assert used(ledger, "recovery-user") == before
+            assert "error" in call(client, actor, "browser_session_status", session_id=sid)

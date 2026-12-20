@@ -109,8 +109,15 @@ async def browsers(result):
                 page = runtime._slots[third.account].pool.get(three).page
                 require(await page.evaluate("localStorage.getItem('check')") is None)
                 require((await _invoke(runtime, b, "browser_session_status"))["session_id"] == two)
-                require((await _invoke(runtime, third, "browser_session_close", session_id=three))["closed"])
                 result["browser_queue"] = "pass"
+                result["lost_page_recovery"] = "running"
+                # Disconnect only the synthetic third user's page. A status
+                # probe must release its dead slot without creating a browser.
+                await page.close()
+                require(await _invoke(runtime, third, "browser_session_status") == {"status": "no_active_session"})
+                require(third.account not in runtime._slots)
+                require((await _invoke(runtime, b, "browser_session_status"))["session_id"] == two)
+                result["lost_page_recovery"] = "pass"
             finally:
                 queued.cancel()
                 await asyncio.gather(queued, return_exceptions=True)

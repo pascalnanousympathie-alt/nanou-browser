@@ -34,6 +34,15 @@ class PublicBrowserPool(BrowserPool):
         if human_demo_origin is not None and approved_origins != frozenset({human_demo_origin}):
             raise ValueError("Human demo requires a single dedicated synthetic test origin.")
         self.human_demo_origin = human_demo_origin
+        self._crashed_session: str | None = None
+
+    def session_lost(self, session_id: str) -> bool:
+        """Only definitive local lifecycle events, never a navigation failure."""
+        session = self._sessions.get(session_id)
+        return session is not None and (
+            session_id == self._crashed_session or session.page.is_closed()
+            or (self._browser is not None and not self._browser.is_connected())
+        )
 
     async def _approved_url(self, url):
         if _origin(url) not in self.approved_origins:
@@ -94,6 +103,11 @@ class PublicBrowserPool(BrowserPool):
         session_id = str(uuid4())
         session = BrowserSession(session_id=session_id, context=context, page=page)
         self._sessions[session_id] = session
+
+        def mark_crashed(_page):
+            self._crashed_session = session_id
+
+        page.once("crash", mark_crashed)
         await page.goto(normalized, wait_until="domcontentloaded", timeout=16000)
         session.last_used_at = time.time()
         return session
