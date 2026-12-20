@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="mg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kaontiko · Nanou Browser</title>
+<link rel="stylesheet" href="/billing/account.css">
+<script defer src="/billing/account.js"></script>
+</head>
+<body>
+<header><div class="bar"><strong><span class="mark">N</span> Nanou Browser</strong><button id="refresh">Havaozy</button></div></header>
+<main>
+<h1>Kaontiko</h1>
+<p role="status" id="notice">Eo am-panamarinana ny kaonty…</p>
+<div id="content" hidden>
+<div class="grid">
+<section>
+<h2>Abonnement</h2>
+<b id="plan"></b><p id="expiry"></p>
+<p>Tsy misy vola alaina ho azy rehefa tapitra ny fe-potoana.</p>
+</section>
+<section>
+<h2>Nanou PRO</h2>
+<strong id="cost"></strong>
+<p>Papi no mandray ny fandoavana amin’ny MVola, Airtel Money, Orange Money na karatra BRED.</p>
+<div id="decision">
+<label><input type="checkbox" id="consent"><span id="terms"></span></label>
+<button id="create" disabled>Omano ny fandoavana</button>
+</div>
+<p id="existing" hidden>Efa misy commande misokatra. Jereo ny satany etsy ambany alohan’ny hanombohana vaovao.</p>
+<a id="pay" rel="noreferrer noopener" hidden>Tohizo ao amin’ny Papi</a>
+</section>
+</div>
+<section class="history"><h2>Fandoavam-bola farany</h2><div id="rows"></div></section>
+<footer>Mila fanampiana? <a id="help"></a><br>Alefaso ny laharan’ny commande raha ilaina. Aza mandefa tenimiafina na laharan-karatra.</footer>
+</div>
+</main>
+</body></html>

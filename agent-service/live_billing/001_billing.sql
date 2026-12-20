@@ -12,18 +12,21 @@ CREATE TABLE nanou_billing.orders (
     payment_id uuid UNIQUE,
     method text CHECK (method IN ('MVOLA','AIRTEL_MONEY','ORANGE_MONEY','BRED')),
     paid_at timestamptz,
+    closed_at timestamptz,
     signed_at timestamptz,
     UNIQUE (account, request_key),
     CHECK ((payment_id IS NULL) = (paid_at IS NULL)),
     CHECK ((method IS NULL) = (paid_at IS NULL)),
     CHECK (paid_at IS NULL OR binding IS NOT NULL)
 );
+CREATE UNIQUE INDEX single_open_checkout ON nanou_billing.orders(account)
+    WHERE paid_at IS NULL AND closed_at IS NULL;
 CREATE TABLE nanou_billing.grants (
     account text PRIMARY KEY CHECK (account ~ '^[0-9a-f]{64}$'),
     valid_until timestamptz NOT NULL
 );
 GRANT USAGE ON SCHEMA nanou_billing TO nanou_billing_runtime;
-GRANT SELECT, INSERT, UPDATE(binding, payment_id, method, paid_at, signed_at)
+GRANT SELECT, INSERT, UPDATE(binding, payment_id, method, paid_at, signed_at, closed_at)
     ON nanou_billing.orders TO nanou_billing_runtime;
 GRANT SELECT, INSERT, UPDATE(valid_until)
     ON nanou_billing.grants TO nanou_billing_runtime;

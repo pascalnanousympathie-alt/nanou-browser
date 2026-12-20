@@ -16,3 +16,11 @@ Alefa amin’ny POST JSON avy amin’ny site ivelany ao amin’ny /billing/papi/
 Mbola mila fanamarinana ny intégration amin’ny portail sy ny session tena izy, famerenam-bola, fanaraha-maso, backup, notification sy rapprochement maharitra. Raha misy olana dia ajanony ny famoronana vaovao ary tohizo ny fanamarinana ireo efa nandoa. Aza avadika ho serveur andrana ny base LIVE.
 
 [Checkout](https://docs.papi.mg/fr/docs/api/payment-link/create-payment-link/) · [Vérification](https://docs.papi.mg/fr/docs/api/payment-link/get-payment-link-status/) · [Notification](https://docs.papi.mg/fr/docs/developper-guide/securing-notifications/)
+
+## Pejy ho an’ny mpanjifa
+
+Ny GET /billing/ dia mitaky session voamarina avy amin’ny tranonkala. Tsy mampiasa ny identité an’ny tompon’ny MCP izy. Tsy maintsy tafiditra ao amin’ny image an’ilay service web ny index.html, account.js ary account.css eto amin’ity lahatahiry ity. Tsy voatahiry ao amin’ny localStorage ny rohy fandoavam-bola. Ny ID an’ny tolotra dia ampitahaina amin’ny kaonty sy ny vidiny ankehitriny isaky ny fanekena.
+
+Commande iray misokatra isaky ny kaonty no avelan’ny PostgreSQL. Afaka mamerina ny rohy amin’ny alalan’ny Hamarino na tohizo ny tompony raha ACTIVE ny lien ary tsy misy paiement miandry. Raha nolavina ny famoronana dia avela hanitsy ny fangatahana. Raha tsy fantatra ny valiny dia tsy mandefa baiko fanindroany ho azy ny serveur. Raha tsy mbola nifamatotra tamin’ny rohy ilay commande ary nanamafy ny GET fa tsy misy azy rehefa afaka 65 minitra, dia azo akatona. Raha efa nifamatotra kosa izy dia mila fanamarinana fanampiny rehefa tsy hita. Tsy mitovy amin’ny fanamarinana fandoavam-bola ny fanakatonana commande.
+
+Ny agent-service/ci/test_billing_chromium.py dia fitsapana Chromium mitokana amin’ny PostgreSQL vonjimaika sy mpizara Papi natao simulation. Tsy mila clé na kaonty Papi tena izy.

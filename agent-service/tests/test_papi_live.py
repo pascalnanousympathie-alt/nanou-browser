@@ -76,6 +76,9 @@ def service(monkeypatch):
         if req.method == "POST":
             assert str(req.url) == live.PAPI_LINKS.rstrip("/")
             state["posts"] += 1
+            if state.get("refused"):
+                return httpx.Response(400, headers={"Content-Type":"application/json"},
+                    stream=httpx.ByteStream(b'{"error":{"code":"VALIDATION"}}'))
             data = json.loads(req.content)
             ref = data["reference"]
             assert not {"isTestMode","paymentTester","testReason"} & data.keys()
@@ -90,6 +93,9 @@ def service(monkeypatch):
             result = created
         else:
             assert req.method == "GET" and str(req.url).startswith(live.PAPI_LINKS + "NL-")
+            if state.get("missing"):
+                return httpx.Response(404, headers={"Content-Type":"application/json"},
+                    stream=httpx.ByteStream(b'{"error":{"code":"CORE_404"}}'))
             result = state["orders"][req.url.path.rsplit("/", 1)[1]]
         return httpx.Response(200, headers={"Content-Type":"application/json"},
             stream=httpx.ByteStream(json.dumps({"data":result}).encode()))
@@ -109,6 +115,11 @@ def service(monkeypatch):
                 mac = hmac.new(signing.encode(), timestamp.encode() + b"." + raw, hashlib.sha256)
                 headers["X-Papi-Signature"] = "t=" + timestamp + ",v1=" + ("0"*64 if wrong else mac.hexdigest())
             return web.post("/billing/papi/" + action, content=raw, headers=headers)
+        post.web = web
+        def age_orders():
+            with real(dsn) as admin:
+                admin.execute("UPDATE " + schema + ".orders SET created_at=now()-interval '70 minutes'")
+        post.age_orders = age_orders
         yield state, account, post
     with psycopg.connect(dsn) as db:
         db.execute("DROP SCHEMA " + schema + " CASCADE")
@@ -116,7 +127,8 @@ def service(monkeypatch):
 
 
 def checkout():
-    return dict(request=str(uuid4()), confirm=True, amount_mga=1250, days=30)
+    return dict(request=str(uuid4()), confirm=True, amount_mga=1250, days=30,
+                offer_id=hashlib.sha256(("nanou-offer/v1/"+"a"*64+"/1250/30").encode()).hexdigest())
 
 
 def test_refuse_sandbox_and_wrong_offer(service):
@@ -192,10 +204,79 @@ def test_timeout_then_get_only_recovery(service):
 
 def test_unknown_mode_is_not_live(service):
     state, who, post = service
-    who[0] = TenantContext("f"*64)
+    who[0] = TenantContext("a"*64)
     state["test"] = None
     assert post("checkout", checkout()).status_code == 400
     ref = next(iter(state["orders"]))
     del state["orders"][ref]["isTestMode"]
     assert post("verify", dict(reference=ref)).status_code == 400
     assert post("account", {}).json()["pro_until"] is None
+
+
+def test_two_tabs_only_one_creation(service):
+    state, who, post = service
+    who[0] = TenantContext("a"*64)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes = list(pool.map(lambda _:post("checkout",checkout()).status_code, range(2)))
+    assert sorted(codes) == [200,409] and state["posts"] == 1
+    ref = next(iter(state["orders"]))
+    assert post("verify",dict(reference=ref)).json()["status"] == "ready"
+    record = state["orders"][ref]
+    record.update(paymentStatus="PENDING")
+    assert post("verify",dict(reference=ref)).json() == {"status":"unconfirmed"}
+    assert post("checkout",checkout()).status_code == 409
+    record.update(linkStatus="EXPIRED", paymentStatus="FAILED")
+    assert post("verify",dict(reference=ref)).json()["status"] == "closed"
+    assert post("checkout",checkout()).status_code == 200
+    assert state["posts"] == 2
+
+
+def test_stale_offer_when_account_switches(service):
+    state, who, post = service
+    who[0] = TenantContext("a"*64)
+    offer = post("account",{}).json()["offer_id"]
+    who[0] = TenantContext("b"*64)
+    assert post("checkout",dict(checkout(),offer_id=offer)).status_code == 400
+    assert state["posts"] == 0 and not post("account",{}).json()["orders"]
+
+
+def test_recovery_rejects_replaced_form(service):
+    state, who, post = service
+    who[0] = TenantContext("a"*64)
+    ref = post("checkout",checkout()).json()["reference"]
+    record = state["orders"][ref]
+    record["paymentLink"] = "https://example.org/NBSBX/payments/abc.def.ghi"
+    assert post("verify",dict(reference=ref)).status_code == 400
+    record["paymentLink"] = "https://payment-form.papi.mg/NBSBX/payments/abc.def.ghi"
+    record["notificationToken"] = str(uuid4())
+    assert post("verify",dict(reference=ref)).status_code == 400
+    assert not post("account",{}).json()["pro_until"]
+
+
+def test_rejected_order_does_not_lock_account(service):
+    state, who, post = service
+    who[0] = TenantContext("a"*64)
+    state["refused"] = True
+    assert post("checkout",checkout()).status_code == 400
+    assert post("account",{}).json()["orders"][0]["closed"] is True
+    state["refused"] = False
+    assert post("checkout",checkout()).status_code == 200
+
+
+def test_missing_ambiguous_order_waits_for_expiry(service):
+    state, who, post = service
+    who[0] = TenantContext("a"*64)
+    state.update(lost=True, missing=True)
+    assert post("checkout",checkout()).status_code == 503
+    ref = next(iter(state["orders"]))
+    assert post("verify",dict(reference=ref)).json()["status"] == "unconfirmed"
+    assert post("checkout",checkout()).status_code == 409
+    post.age_orders()
+    assert post("verify",dict(reference=ref)).json()["status"] == "closed"
+    state.update(lost=False, missing=False)
+    bound = post("checkout",checkout()).json()["reference"]
+    state["missing"] = True
+    post.age_orders()
+    assert post("verify",dict(reference=bound)).status_code == 503
+    assert post("checkout",checkout()).status_code == 409
+    assert state["posts"] == 2 and not post("account",{}).json()["pro_until"]
