@@ -27,11 +27,12 @@ HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosn
            "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}
 
 
-def website(ledger, resolve_session, origin, *, profiles=None, checkout=None,
+def website(ledger, resolve_session, origin, *, profiles=None, checkout=None, hosted_card=False,
             reserve=None, rpc=None, clock=lambda: datetime.now(timezone.utc)):
     url = urlsplit(origin)
     if (not url.hostname or origin != "https://" + url.hostname or not callable(resolve_session)
             or (checkout is not None and type(checkout) is not PapiSandboxCheckout)
+            or type(hosted_card) is not bool or (hosted_card and checkout is None)
             or (reserve is None) != (rpc is None)):
         raise ValueError("Isolated HTTPS sandbox website required.")
 
@@ -42,7 +43,7 @@ def website(ledger, resolve_session, origin, *, profiles=None, checkout=None,
         now = clock()
         if action == "state" and not data:
             out = dashboard(ledger, ctx, now)
-            out.update(profiles=profiles.list_metadata(ctx) if profiles else [],
+            out.update(hosted_card=hosted_card, profiles=profiles.list_metadata(ctx) if profiles else [],
                        checkout_enabled=checkout is not None, testnet_enabled=reserve is not None,
                        sandbox_mga=ledger.pro_price_mga)
             return out
@@ -54,9 +55,15 @@ def website(ledger, resolve_session, origin, *, profiles=None, checkout=None,
             if profiles.revoke(ctx, data["id"]):
                 return {"removed": True}
         if action == "checkout" and checkout and set(data) == {"request","provider"}:
-            if data["provider"] in MOBILE and str(UUID(data["request"])) == data["request"]:
+            if str(UUID(data["request"])) != data["request"]:
+                raise ValueError("Expected an idempotency key.")
+            if data["provider"] == "BRED" and hosted_card:
+                issued = checkout.create_hosted_card(ledger, ctx.account, data["request"], now)
+            elif data["provider"] in MOBILE:
                 issued = checkout.create(ledger, ctx.account, data["request"], data["provider"], now)
-                return {"hosted": issued["payment_url"], "reference": issued["reference"]}
+            else:
+                raise ValueError("Unsupported payment method.")
+            return {"hosted": issued["payment_url"], "reference": issued["reference"]}
         if action == "quote" and reserve and set(data) == {"asset"}:
             return quote(ledger, ctx, data["asset"], now, reserve=reserve)
         if action == "verify" and rpc and set(data) == {"invoice","txid"}:

@@ -47,6 +47,8 @@ async function refresh() {
   say("offer",view.checkout_enabled?"PRO andrana · "+view.sandbox_mga+" MGA · 30 andro":"Mikatona ny checkout amin’ity instance ity.");
   const pending=sessionStorage.getItem("pending-checkout");
   if(pending&&view.history.some(r=>r.reference===pending&&r.settled_at))sessionStorage.removeItem("pending-checkout");
+  el("bred").disabled=el("bred").hidden=!view.hosted_card;
+  if(!view.hosted_card&&el("provider").value==="BRED")el("provider").value="MVOLA";
   el("checkout").disabled=!view.checkout_enabled;
   el("quote").disabled=!wallet||!view.testnet_enabled;
   say("chain",view.testnet_enabled?"Faktiora testnet mandritra ny 15 minitra.":"Tsy mbola misy mpandray testnet voamarina.");

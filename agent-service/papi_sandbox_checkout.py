@@ -120,9 +120,17 @@ class PapiSandboxCheckout:
                 raise ValueError("Invalid checkout token.")
             if data.get("isTestMode", True) is not True:
                 raise ValueError("Non-test payment form refused.")
-            if probe and order["provider"] == "BRED":
+            if order["provider"] == "BRED":
                 # A card form must stay on Papi. Never navigate to it here.
-                url = urlsplit(data.get("paymentLink") or "")
+                link = data.get("paymentLink")
+                if (not isinstance(link, str) or len(link)>4096
+                        or not re.fullmatch(r"https://[A-Za-z0-9._/?=-]+", link)):
+                    raise ValueError("Invalid BRED link.")
+                url = urlsplit(link)
+                parts = url.path.split("/")
+                if (len(parts)<4 or not JWT.fullmatch(parts[3]) or
+                        any(not re.fullmatch(r"[A-Za-z0-9_-]+", part) for part in parts[4:])):
+                    raise ValueError("Unexpected BRED path.")
                 if (url.scheme != "https" or url.netloc != "payment-form.papi.mg"
                         or not url.path.lower().startswith("/" + self._shop_code.lower() + "/payments/")
                         or url.fragment or url.query not in ("", "lang=fr", "lang=en")):
@@ -137,6 +145,13 @@ class PapiSandboxCheckout:
         if not isinstance(provider, str) or provider not in MOBILE:
             raise ValueError("Unsupported sandbox mobile provider.")
         return self._issue(ledger, owner, request_key, provider, now, probe=False)
+
+    def create_hosted_card(self, ledger, owner, request_key, now):
+        """Explicit external site opt-in. No card details ever enter this API."""
+        if not self._notification_url or not self._notification_url.startswith(
+                "https://nanou-browser-papi-sandbox.onrender.com/"):
+            raise ValueError("A pinned standalone callback is required.")
+        return self._issue(ledger, owner, request_key, "BRED", now, probe=False)
 
     def probe_hosted_form(self, ledger, owner, request_key, provider, now):
         if provider not in MOBILE | {"BRED"}:

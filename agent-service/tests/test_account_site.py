@@ -88,3 +88,91 @@ def test_pg_portal_reopen():
     reopened=PostgresSandboxLedger(dsn,pro_price_mga=300,initialize=False)
     assert len(dashboard(reopened,actors[0],NOW)["history"])==2
     assert not dashboard(reopened,actors[1],NOW)["history"]
+
+
+@pytest.mark.parametrize("provider",["MVOLA","AIRTEL_MONEY","ORANGE_MONEY","BRED"])
+def test_authenticated_web_to_signed_notification_with_stub_provider(ledger,monkeypatch,provider):
+    import httpx
+    import json
+    from papi_qa import ORIGIN
+    from papi_sandbox_checkout import PapiSandboxCheckout
+    from papi_sandbox_readback import PAPI_LINKS
+    from papi_sandbox_webhook import create_sandbox_webhook
+    from test_commercial_store import TOKEN, SECRET, QUOTE, paid, signed
+    from test_papi_readback import KEY, fake_client, fixture
+    from test_papi_recovery_webhook import post
+
+    install(ledger)
+    current=a
+    async def resolve(request):
+        return current
+    callback=ORIGIN+"/sandbox/papi/notify"
+    checkout=PapiSandboxCheckout(KEY,shop_code="SHOP",sandbox_shop_verified=True,
+        notification_url=callback,sandbox_callback_verified=True,stable_callback_origin=ORIGIN)
+    site=website(ledger,resolve,WEB,checkout=checkout,hosted_card=True,clock=lambda:NOW)
+    webhook=create_sandbox_webhook(ledger,KEY,SECRET,sandbox_shop_verified=True,clock=lambda:NOW)
+    attempts=[]
+    readback={}
+    def provider_response(req):
+        if req.method=="POST":
+            assert str(req.url)==PAPI_LINKS.rstrip("/")
+            order=json.loads(req.content)
+            assert order["provider"]==provider and order["amount"]==QUOTE
+            assert order["notificationUrl"]==callback and order["isTestMode"] is True
+            attempts.append(order["reference"])
+            path="card/BRED" if provider=="BRED" else "mobile/"+provider
+            data={"amount":QUOTE,"currency":"MGA","displayCurrency":"MGA","notificationToken":TOKEN,
+                  "notificationUrl":callback,"paymentReference":attempts[0],
+                  "paymentLink":"https://payment-form.papi.mg/SHOP/payments/abc.def.ghi/"+path}
+            readback.update(fixture(attempts[0],amount=QUOTE,paymentMethod=provider))
+        else:
+            assert req.method=="GET" and str(req.url)==PAPI_LINKS+attempts[0]
+            data=readback
+        return httpx.Response(200,headers={"Content-Type":"application/json"},
+                              stream=httpx.ByteStream(json.dumps({"data":data}).encode()))
+    with TestClient(site,base_url=WEB) as web:
+        fake_client(monkeypatch,provider_response)
+        args={"request":str(uuid4()),"provider":provider}
+        def send(action,value):
+            return web.post("/api/"+action,json=value,headers=HEADERS)
+        assert send("checkout",dict(args,amount=1)).status_code==400
+        assert send("checkout",args).status_code==200
+        assert send("checkout",args).status_code==400 and len(attempts)==1
+        assert send("state",{}).json()["usage"]["plan"]=="free"
+        payload,completed=paid({"reference":attempts[0],"provider":provider},readback)
+        raw=json.dumps(payload).encode()
+        assert post(webhook,raw,signed(raw)).status_code==400
+        readback.update(completed)
+        assert post(webhook,raw,signed(raw)).status_code==200
+        assert post(webhook,raw,signed(raw)).status_code==200
+        view=send("state",{}).json()
+        assert view["usage"]["plan"]=="pro" and len(view["history"])==1
+        assert view["usage"]["pro_until"]==int((NOW+timedelta(days=30)).timestamp())
+        assert send("receipt",{"reference":attempts[0]}).json()["provider"]==provider
+        current=b
+        assert send("state",{}).json()["history"]==[]
+        assert send("receipt",{"reference":attempts[0]}).status_code==400
+
+
+@pytest.mark.parametrize("path",["/SHOP/payments/abc.def.ghi/../other", "/SHOP/payments/abc.def.ghi?next=evil",
+                                 "/OTHER/payments/abc.def.ghi/card/BRED","/SHOP/payments/abc.def.ghi/%2f"])
+def test_bred_hosted_only_rejects_unexpected_redirect(ledger,monkeypatch,path):
+    import httpx
+    import json
+    from papi_qa import ORIGIN
+    from papi_sandbox_checkout import PapiSandboxCheckout
+    from test_papi_readback import KEY, fake_client
+    from test_commercial_store import TOKEN, QUOTE
+    url=ORIGIN+"/sandbox/papi/notify"
+    checkout=PapiSandboxCheckout(KEY,shop_code="SHOP",sandbox_shop_verified=True,
+        notification_url=url,sandbox_callback_verified=True,stable_callback_origin=ORIGIN)
+    def reply(req):
+        assert req.method=="POST"
+        data={"paymentLink":"https://payment-form.papi.mg"+path,"paymentReference":json.loads(req.content)["reference"],
+              "currency":"MGA","amount":QUOTE,"displayCurrency":"MGA","notificationUrl":url,"notificationToken":TOKEN}
+        return httpx.Response(200,headers={"content-type":"application/json"},
+                              stream=httpx.ByteStream(json.dumps({"data":data}).encode()))
+    fake_client(monkeypatch,reply)
+    with pytest.raises(ValueError):
+        checkout.create_hosted_card(ledger,A,str(uuid4()),NOW)
+    assert ledger.usage(A,NOW)["plan"]=="free"
