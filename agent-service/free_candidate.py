@@ -76,7 +76,10 @@ async def check(url):
             return "unexpected-https-body"
         if not snapshot["text"].strip():
             return "empty-page"
-        if "example domain" not in " ".join(snapshot["text"].split()).casefold():
+        visible = " ".join(snapshot["text"].split()).casefold()
+        if snapshot["title"].strip().casefold() != "example domain":
+            return "unexpected-title"
+        if "this domain is for use in documentation examples" not in visible:
             return "unexpected-page"
         return True
     except Exception:

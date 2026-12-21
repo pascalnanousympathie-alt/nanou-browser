@@ -54,3 +54,19 @@ def test_no_ddl_or_owner_fallback(monkeypatch):
     assert gate.ledger is not None
     calls = fake.return_value.__enter__.return_value.execute.call_args_list
     assert len(calls) == 4 and all(c.args[0].startswith("SELECT ") for c in calls)
+
+
+@pytest.mark.parametrize("body,expected", [
+    ("This domain is for use in documentation examples without needing permission.", True),
+    ("Example Domain", "unexpected-page"),
+    ("", "empty-page"),
+])
+def test_title_alone_cannot_prove_navigation(monkeypatch, body, expected):
+    url = "https://example.org/"
+    pool = Mock(expected_body=True)
+    pool.create = AsyncMock()
+    pool.snapshot = AsyncMock(return_value={"url": url, "title": "Example Domain", "text": body})
+    pool.close_all = AsyncMock()
+    monkeypatch.setattr(rc, "ReadOnlyPool", lambda: pool)
+    assert asyncio.run(rc.check(url)) == expected
+    pool.close_all.assert_awaited_once()
