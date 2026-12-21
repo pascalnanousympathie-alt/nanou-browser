@@ -18,14 +18,26 @@ ORIGINS = frozenset({"https://example.org", "https://example.com"})
 PAGES = frozenset(origin + "/" for origin in ORIGINS)
 
 
+_startup = asyncio.Lock()
+
+
 class ReadOnlyPool(PublicBrowserPool):
     def __init__(self):
         super().__init__(ORIGINS)
+        self.phase = "startup"
+
+    async def create(self, url):
+        # Limit CPU spikes while keeping already opened sessions independent.
+        async with _startup:
+            return await super().create(url)
 
     async def _approved_url(self, url):
         if url not in PAGES:
             raise ValueError("Use https://example.org/ or https://example.com/")
-        return await super()._approved_url(url)
+        self.phase = "dns"
+        normalized = await super()._approved_url(url)
+        self.phase = "launch"
+        return normalized
 
     async def _guard_route(self, route):
         request = route.request
@@ -35,8 +47,11 @@ class ReadOnlyPool(PublicBrowserPool):
         # Never let Chromium follow redirects outside the route interception.
         try:
             await self._approved_url(request.url)
+            self.phase = "https"
             response = await route.fetch(max_redirects=0, timeout=10000)
+            self.phase = "response"
             if response.status == 200 and response.headers.get("content-type", "").startswith("text/html"):
+                self.phase = "render"
                 return await route.fulfill(status=200, body=await response.body(), headers={
                     "content-type": "text/html; charset=utf-8",
                     "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
@@ -51,8 +66,11 @@ async def check(url):
     pool = ReadOnlyPool()
     try:
         session = await pool.create(url)
+        pool.phase = "snapshot"
         snapshot = await pool.snapshot(session.session_id)
         return snapshot["url"] == url and "Example Domain" in snapshot["text"]
+    except Exception:
+        return pool.phase
     finally:
         await pool.close_all()
 
@@ -66,7 +84,9 @@ def probe_app():
             outcomes = await asyncio.wait_for(asyncio.gather(
                 *(check(url) for url in sorted(PAGES)), return_exceptions=True), 50)
             count = sum(value is True for value in outcomes)
-            result.update(completed=count, chromium="passed" if count == 2 else "failed")
+            result.update(completed=count, chromium="passed" if count == 2 else "failed",
+                          checks=["ok" if x is True else x if type(x) is str else "content-or-cleanup"
+                                  for x in outcomes])
         except asyncio.TimeoutError:
             result.update(chromium="timeout")
         finally:
