@@ -42,12 +42,15 @@ def test_redirect_is_never_followed(monkeypatch):
 
 
 def test_no_ddl_or_owner_fallback(monkeypatch):
-    fake = Mock()
-    monkeypatch.setattr(rc, "PostgresSandboxLedger", fake)
+    from unittest.mock import MagicMock
+    fake = MagicMock()
+    monkeypatch.setattr(rc.FreeLedger, "_connection", fake)
     dsn = "host=test.neon.tech dbname=nanou_browser_sandbox_free_rc user=nanou_free_rc sslmode=verify-full"
     for invalid in (dsn.replace("verify-full", "require"), dsn.replace("free_rc", "owner"), dsn + " hostaddr=127.0.0.1"):
         with pytest.raises(ValueError):
             rc.ledger_for(invalid)
     fake.assert_not_called()
-    rc.ledger_for(dsn)
-    assert fake.call_args.kwargs["initialize"] is False
+    gate = rc.FreeGate(rc.ledger_for(dsn))
+    assert gate.ledger is not None
+    calls = fake.return_value.__enter__.return_value.execute.call_args_list
+    assert len(calls) == 4 and all(c.args[0].startswith("SELECT ") for c in calls)

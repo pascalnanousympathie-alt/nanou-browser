@@ -87,6 +87,22 @@ def probe_app():
     return Starlette(routes=[Route("/healthz", health)], lifespan=lifespan)
 
 
+class FreeLedger(PostgresSandboxLedger):
+    """Use only pre-provisioned Free tables, never bootstrap billing."""
+    def __init__(self, dsn):
+        self._dsn = dsn
+        with self._connection() as db:
+            for table in ("accounts", "monthly_usage", "quota_admins", "sandbox_resource_ownership"):
+                db.execute(f"SELECT 1 FROM {table} LIMIT 0")
+
+
+class FreeGate(qa.SandboxTenantGate):
+    def __init__(self, ledger):
+        if not isinstance(ledger, FreeLedger):
+            raise TypeError("Free ledger required")
+        self.ledger = ledger  # No runtime CREATE privilege.
+
+
 def ledger_for(dsn):
     try:
         config = conninfo_to_dict(dsn)
@@ -95,10 +111,10 @@ def ledger_for(dsn):
     if (config.get("dbname") != "nanou_browser_sandbox_free_rc"
             or config.get("user") != "nanou_free_rc"
             or config.get("sslmode") != "verify-full"
-            or not config.get("host", "").endswith(".neon.tech")
+            or not config.get("host", "").endswith(".neon.tech") or "," in config["host"]
             or set(config) - {"host", "port", "dbname", "user", "password", "sslmode", "sslrootcert"}):
         raise ValueError("Dedicated TLS candidate database required")
-    return PostgresSandboxLedger(dsn, pro_price_mga=25000, initialize=False)
+    return FreeLedger(dsn)
 
 
 def create_app():
@@ -115,8 +131,8 @@ def create_app():
     pins = frozenset(env["NANOU_QA_ACCOUNTS"].split(","))
     if len(pins) != 2:
         raise RuntimeError("Two distinct QA accounts required")
-    pilot = qa.Pilot(env["NANOU_QA_ISSUER"], env["RENDER_EXTERNAL_URL"], qa.CHATGPT, pins)
+    pilot = qa.Pilot(env["NANOU_QA_ISSUER"], env["RENDER_EXTERNAL_URL"], env.get("NANOU_QA_CLIENT", qa.CHATGPT), pins)
     ledger = ledger_for(env["NANOU_RC_DATABASE"])
-    mcp, _, _ = qa.create_public_mcp_app(qa.NeonPilotVerifier(pilot), qa.SandboxTenantGate(ledger),
+    mcp, _, _ = qa.create_public_mcp_app(qa.NeonPilotVerifier(pilot), FreeGate(ledger),
                                         ReadOnlyPool, max_accounts=2, idle_seconds=300)
     return qa.PilotApp(pilot, mcp, TemporaryDirectory(prefix="free-rc-"))
