@@ -109,7 +109,7 @@ async function start() {
   const callback = path === "/oauth/client.json"
     ? "https://chatgpt.com/connector_platform_oauth_redirect"
     : "https://chatgpt.com/connector/oauth/" + path.split("/")[2];
-  if (redirect.href !== callback || one("client_id") !== cfg.client || one("resource") !== cfg.resource ||
+  if (one("redirect_uri") !== callback || redirect.href !== callback || one("client_id") !== cfg.client || one("resource") !== cfg.resource ||
       cfg.resource !== location.origin + "/mcp" || redirect.origin !== "https://chatgpt.com" ||
       redirect.username || redirect.password || !scopes.includes("openid") ||
       scopes.some(x => !["openid", "email", "offline_access"].includes(x))) return fail();
@@ -143,12 +143,15 @@ async function start() {
     client = await response.json();
   } catch { return fail("Tsy voaray ny mombamomba ny app avy amin’i Neon."); }
   if (!client || client.client_id !== cfg.client) return fail("Tsy mifanaraka amin’ny app ChatGPT QA ny anaran-tsoratra voaray.");
-  // Some provider versions return the public name and ID only. In that case
-  // show the exact redirect from the pinned, signed authorization request.
-  const destinations = client.redirect_uris ?? [callback];
-  if (!Array.isArray(destinations) || !destinations.includes(callback)) return fail("Tsy hita ao amin’ny lisitra ny adiresy hiverenana ao amin’ny ChatGPT.");
-  const hosts = [...new Set(destinations.map(uri => new URL(uri).host))];
-  if (hosts.some(host => host !== "chatgpt.com")) return fail("Misy adiresy ivelan’ny ChatGPT. Tsy nomena alalana ilay app.");
+  // Better Auth's public projection omits redirectUris and serializes it as [].
+  // For the pinned ChatGPT CIMD only, use its exact, preconfigured callback.
+  // Never select a new URI from the query or a conflicting metadata list.
+  const listed = client.redirect_uris ?? [];
+  if (!Array.isArray(listed)) return fail();
+  const destinations = listed.length ? listed : [callback];
+  if (!destinations.includes(callback)) return fail("Tsy hita ao amin’ny lisitra ny adiresy hiverenana ao amin’ny ChatGPT.");
+  if (destinations.some(uri => uri !== callback)) return fail("Misy adiresy hafa tsy nahazo alalana. Tsy nomena alalana ilay app.");
+  const hosts = [redirect.host];
   el("heading").textContent = "Homena alalana ve i ChatGPT?";
   el("message").textContent = "Afaka mampiasa ny navigateur andrana amin’ny anaranao i ChatGPT." +
     (scopes.includes("email") ? " Afaka mahazo ny adiresy mailakao i ChatGPT hanamarinana ny kaontinao." : "") +
