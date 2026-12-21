@@ -40,6 +40,20 @@ def install(inner, runtime, store, pages):
                          for x in ("one", "two")]
         a, b = sorted(pages)
         try:
+            previous_state = await asyncio.to_thread(store.load, first.account)
+            if previous_state is not None:
+                step = "restart-restore"
+                reopened = await invoke(first, "restore")
+                fresh = reopened["session_id"]
+                handles.append((first, fresh))
+                page = runtime._slots[first.account].pool.get(fresh).page
+                if reopened["url"] != a or not await page.evaluate(
+                        "() => localStorage.getItem('nanou-qa-check') === 'restart-v1'"):
+                    raise ValueError()
+                if not (await invoke(first, "browser_session_close", session_id=fresh)).get("closed"):
+                    raise ValueError()
+                handles.remove((first, fresh))
+                result["restart"] = "restored"
             step = "concurrent-navigation"
             opened = await asyncio.gather(open_one(first, a), open_one(second, b), return_exceptions=True)
             if any(isinstance(s, BaseException) for s in opened):
@@ -51,6 +65,8 @@ def install(inner, runtime, store, pages):
                 if denied.get("error") != "Resource unavailable.":
                     raise ValueError()
             step = "checkpoint"
+            test_page = runtime._slots[first.account].pool.get(one).page
+            await test_page.evaluate("() => localStorage.setItem('nanou-qa-check','restart-v1')")
             if not (await invoke(first, "save", session_id=one)).get("saved"):
                 raise ValueError()
             if await asyncio.to_thread(store.load, second.account) is not None:
@@ -66,11 +82,19 @@ def install(inner, runtime, store, pages):
             handles.append((first, sid))
             if restored["url"] != a or sid == one:
                 raise ValueError()
+            page = runtime._slots[first.account].pool.get(sid).page
+            if not await page.evaluate("() => localStorage.getItem('nanou-qa-check') === 'restart-v1'"):
+                raise ValueError()
             step = "forget"
             if not (await invoke(first, "forget")).get("forgotten"):
                 raise ValueError()
             if await asyncio.to_thread(store.load, first.account) is not None:
                 raise ValueError()
+            if previous_state is None:
+                step = "restart-fixture"
+                if not (await invoke(first, "save", session_id=sid)).get("saved"):
+                    raise ValueError()
+                result["restart"] = "seeded"
             result["test"] = "passed"
         except Exception:
             result.update(test="failed", stage=step)

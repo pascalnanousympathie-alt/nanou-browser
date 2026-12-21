@@ -210,7 +210,7 @@ async function start() {
   el("hosts").textContent = hosts.join(", ");
   el("resource").textContent = resource;
   if (rcFlow) {
-    el("message").textContent = "Nanou Browser Free RC1: afaka mamaky example.org sy example.com i ChatGPT. Afaka mitahiry profil voafina 24 ora raha angatahinao. Jereo ny zo eto ambany.";
+    el("message").textContent += " Nanou Browser Free RC1: afaka mamaky example.org sy example.com i ChatGPT. Afaka mitahiry profil voafina 24 ora raha angatahinao. Jereo ny zo eto ambany.";
   }
   el("scopes").textContent = scopes.join(", ");
   el("details").hidden = false;
