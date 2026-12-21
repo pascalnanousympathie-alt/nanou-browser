@@ -8,7 +8,7 @@
 main{width:min(100%,490px);border:1px solid #d5e2e7;border-radius:24px;padding:clamp(22px,5vw,38px);background:white;box-shadow:0 18px 55px #1538490c}
 header{display:flex;gap:10px;align-items:center;font-weight:700}b{background:#103446;color:white;border-radius:10px;padding:5px 12px}small{margin-left:auto;color:#14695d;background:#e3f6ef;padding:4px 9px;border-radius:7px}
 h1{font-size:1.65rem;line-height:1.25;margin:1.4em 0 .5em}p,dd{color:#465d6b}dl{font-size:.9rem;border-top:1px solid #ddd;padding-top:12px}dt{font-weight:600}dd{margin:0 0 12px;overflow-wrap:anywhere}
-button{background:#08665b;color:#fff;font:inherit;font-weight:600;border:0;border-radius:10px;padding:13px 16px;cursor:pointer;width:100%;margin-top:8px}button:disabled{opacity:.6}button#deny,button#switch{color:#103446;background:#eef3f6}footer{font-size:.85rem;color:#526471;margin-top:24px}
+button{background:#08665b;color:#fff;font:inherit;font-weight:600;border:0;border-radius:10px;padding:13px 16px;cursor:pointer;width:100%;margin-top:8px}button:disabled{opacity:.6}button#deny,button#switch,button#resend{color:#103446;background:#eef3f6}footer{font-size:.85rem;color:#526471;margin-top:24px}
 input{display:block;font:inherit;width:100%;border:1px solid #8198a5;border-radius:9px;margin:6px 0 12px;padding:12px;background:white;color:#102f43}
 label{font-weight:600}input:focus,button:focus-visible{outline:3px solid #3582b5;outline-offset:3px}
 </style>
@@ -26,6 +26,7 @@ label{font-weight:600}input:focus,button:focus-visible{outline:3px solid #3582b5
 <label for="otp">Kaody fanamarinana</label>
 <input id="otp" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
 <button type="button" id="verify">Hanamarina sy hiditra</button>
+<button type="button" id="resend">Hangataka kaody vaovao</button>
 </section>
 <button id="allow" hidden>Manaiky</button>
 <button id="deny" hidden>Tsy manaiky</button>

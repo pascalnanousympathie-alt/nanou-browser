@@ -24,6 +24,24 @@ function emailLogin(auth) {
   el("emailStep").hidden = false;
   const send = el("sendCode"), verify = el("verify");
   const email = el("email"), otp = el("otp");
+  const resend = el("resend");
+  let allowedAt = 0;
+  const updateResend = () => {
+    const seconds = Math.ceil((allowedAt - Date.now()) / 1000);
+    resend.disabled = seconds > 0 || verify.disabled;
+    resend.textContent = seconds > 0 ? "Kaody vaovao afaka " + seconds + " s" : "Hangataka kaody vaovao";
+    if (seconds > 0) setTimeout(updateResend, 1000);
+  };
+  resend.onclick = () => {
+    if (resend.disabled || verify.disabled || Date.now() < allowedAt) return;
+    otp.value = "";
+    el("codeStep").hidden = true;
+    email.readOnly = false;
+    send.disabled = false;
+    el("emailStep").hidden = false;
+    message.textContent = "Hamarino ny adiresy mailaka ary tsindrio ny bokotra handraisana kaody vaovao.";
+    email.focus();
+  };
   send.onclick = async () => {
     if (send.disabled || !email.reportValidity()) return;
     send.disabled = true;
@@ -33,6 +51,8 @@ function emailLogin(auth) {
       const sent = await auth.emailOtp.sendVerificationOtp({ email: address, type: "sign-in" });
       if (sent.error) return fail("Tsy afaka nandefa kaody i Neon. Avereno avy ao amin’ny ChatGPT rehefa afaka kelikely.");
     } catch { return fail(); }
+    allowedAt = Date.now() + 30000;
+    updateResend();
     el("emailStep").hidden = true;
     el("codeStep").hidden = false;
     message.textContent = "Jereo ny mailakao. Ampidiro eto ihany ny kaody avy amin’i Neon. Aza alefa amin’ny chat.";
@@ -40,12 +60,13 @@ function emailLogin(auth) {
     verify.onclick = async () => {
       if (verify.disabled || !otp.reportValidity()) return;
       verify.disabled = true;
+      resend.disabled = true;
       try {
         const signed = await auth.signIn.emailOtp({ email: address, otp: otp.value.trim() });
         otp.value = "";
         if (signed.error) {
-          message.textContent = "Tsy nekena ilay kaody. Jereo ny mailakao na manomboha fidirana vaovao.";
-          verify.disabled = false;
+          message.textContent = "Tsy nekena ilay kaody. Ampiasao ny kaody farany voaray na mangataha vaovao.";
+          verify.disabled = false; resend.disabled = Date.now() < allowedAt;
           return;
         }
         email.value = "";
@@ -59,8 +80,8 @@ function emailLogin(auth) {
       } catch {
         otp.value = "";
         if (el("codeStep").hidden) return fail();
-        message.textContent = "Tsy nekena na tsy voamarina ilay kaody. Hamarino ny kaody sy ny fifandraisana.";
-        verify.disabled = false;
+        message.textContent = "Tsy nekena na tsy voamarina ilay kaody. Ampiasao ny kaody farany voaray na mangataha vaovao.";
+        verify.disabled = false; resend.disabled = Date.now() < allowedAt;
       }
     };
   };
