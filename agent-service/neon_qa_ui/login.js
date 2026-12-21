@@ -14,8 +14,8 @@ function bind(id, action) {
     for (const item of document.querySelectorAll("button")) item.disabled = true;
     try {
       const result = await action();
-      if (!result || result.error) fail();
-    } catch { fail(); }
+      if (!result || result.error) fail("Tsy voamarina ny valin’i Neon. Hamarino aloha ny connexion ao amin’ny ChatGPT.");
+    } catch { fail("Tapaka ny fifandraisana. Hamarino aloha ny connexion ao amin’ny ChatGPT."); }
   };
 }
 function emailLogin(auth) {
@@ -115,9 +115,13 @@ async function start() {
       scopes.some(x => !["openid", "email", "offline_access"].includes(x))) return fail();
 
   const auth = createAuthClient(cfg.issuer);
-  const { data } = await auth.getSession();
+  let session;
+  try { session = await auth.getSession(); }
+  catch { return fail("Tsy tratra ny serivisy fanamarinana session Neon."); }
+  if (session.error) return fail("Tsy afaka nanamarina ny session i Neon. Aza mangataka kaody hafa aloha.");
+  const signedIn = Boolean(session.data?.user);
   if (location.pathname === "/auth/login") {
-    if (data?.user) {
+    if (signedIn) {
       el("message").textContent = "Manamarina ny fidiranao…";
       const result = await auth.oauth2.continue({ selected: true });
       if (result.error) fail();
@@ -126,15 +130,25 @@ async function start() {
     emailLogin(auth);
     return;
   }
-  if (!data?.user || location.pathname !== "/auth/consent") return fail();
-  const { data: client, error } = await auth.oauth2.publicClient({query: {client_id: cfg.client}});
-  if (error || !client || client.client_id !== cfg.client) return fail();
+  if (location.pathname !== "/auth/consent") return fail();
+  if (!signedIn) return fail("Tsy hita eto ny session Neon. Sokafy indray avy ao amin’ny ChatGPT ny connexion QA.");
+  // Only send the pinned public client identifier. Keep the signed query
+  // in the SDK flow and never display error bodies, session data or URLs.
+  const info = new URL(cfg.issuer + "/oauth2/public-client");
+  info.searchParams.set("client_id", cfg.client);
+  let client;
+  try {
+    const response = await fetch(info, {credentials: "include", cache: "no-store", redirect: "error"});
+    if (!response.ok) return fail("Tsy azo ny mombamomba ny app avy amin’i Neon (HTTP " + response.status + ").");
+    client = await response.json();
+  } catch { return fail("Tsy voaray ny mombamomba ny app avy amin’i Neon."); }
+  if (!client || client.client_id !== cfg.client) return fail("Tsy mifanaraka amin’ny app ChatGPT QA ny anaran-tsoratra voaray.");
   // Some provider versions return the public name and ID only. In that case
   // show the exact redirect from the pinned, signed authorization request.
   const destinations = client.redirect_uris ?? [callback];
-  if (!Array.isArray(destinations) || !destinations.includes(callback)) return fail();
+  if (!Array.isArray(destinations) || !destinations.includes(callback)) return fail("Tsy hita ao amin’ny lisitra ny adiresy hiverenana ao amin’ny ChatGPT.");
   const hosts = [...new Set(destinations.map(uri => new URL(uri).host))];
-  if (hosts.some(host => host !== "chatgpt.com")) return fail();
+  if (hosts.some(host => host !== "chatgpt.com")) return fail("Misy adiresy ivelan’ny ChatGPT. Tsy nomena alalana ilay app.");
   el("heading").textContent = "Homena alalana ve i ChatGPT?";
   el("message").textContent = "Afaka mampiasa ny navigateur andrana amin’ny anaranao i ChatGPT." +
     (scopes.includes("email") ? " Afaka mahazo ny adiresy mailakao i ChatGPT hanamarinana ny kaontinao." : "") +
