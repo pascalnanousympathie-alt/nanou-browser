@@ -18,7 +18,14 @@ function bind(id, action) {
     } catch { fail("Tapaka ny fifandraisana. Hamarino aloha ny connexion ao amin’ny ChatGPT."); }
   };
 }
-function emailLogin(auth) {
+// When a different tab changes accounts, the last session in the SDK cache
+// may no longer represent the browser. Never use that cache for a switch.
+async function currentSession(auth) {
+  const result = await auth.getSession({fetchOptions: {headers: {"X-Force-Fetch": "1"}}});
+  if (result.error) throw new Error("Session unavailable");
+  return result.data;
+}
+function emailLogin(auth, switching = false) {
   const message = el("message");
   message.textContent = "Ampiasao ny mailaka nahazo alalana. Handefa kaody indray mandeha i Neon.";
   el("emailStep").hidden = false;
@@ -48,6 +55,16 @@ function emailLogin(auth) {
     const address = email.value.trim();
     email.readOnly = true;
     try {
+      if (switching) {
+        const current = await currentSession(auth);
+        if (current?.user?.email?.toLowerCase() === address.toLowerCase()) {
+          message.textContent = "Efa misokatra io kaonty io. Mampiasà mailaka QA hafa.";
+          email.value = "";
+          email.readOnly = false;
+          send.disabled = false;
+          return;
+        }
+      }
       const sent = await auth.emailOtp.sendVerificationOtp({ email: address, type: "sign-in" });
       if (sent.error) return fail("Tsy afaka nandefa kaody i Neon. Avereno avy ao amin’ny ChatGPT rehefa afaka kelikely.");
     } catch { return fail(); }
@@ -71,6 +88,18 @@ function emailLogin(auth) {
         }
         email.value = "";
         el("codeStep").hidden = true;
+        if (switching) {
+          // This is a standalone Neon login. It has no client, signed query
+          // or callback and must never grant or continue an OAuth request.
+          const active = await currentSession(auth);
+          if (!active?.user?.id || active.user.emailVerified !== true ||
+              active.user.email?.toLowerCase() !== address.toLowerCase()) {
+            return fail("Tsy voamarina ilay kaonty vaovao. Aza ampifandraisina amin’ny ChatGPT aloha.");
+          }
+          el("heading").textContent = "Voamarina ny kaonty QA";
+          message.textContent = "Ao amin’ny Nanou Browser Free QA ao ChatGPT, fidio ny Connect another account. Hamarino ny zo alohan’ny hanekena.";
+          return;
+        }
         message.textContent = "Manohy ny fidirana ao amin’ny ChatGPT…";
         // Let the SDK perform its signed redirect. No URL from a form is used.
         if (!signed.data?.redirect) {
@@ -92,7 +121,21 @@ function emailLogin(auth) {
   }
 }
 async function start() {
-  if (location.pathname === "/") return;
+  if (location.pathname === "/") {
+    if (location.search || location.hash) return fail();
+    const choose = el("switch");
+    choose.hidden = false;
+    choose.onclick = async () => {
+      choose.hidden = true;
+      try {
+        const cfg = await (await fetch("/auth/config", {cache:"no-store"})).json();
+        if (cfg.resource !== location.origin + "/mcp") return fail();
+        el("heading").textContent = "Kaonty QA hafa";
+        emailLogin(createAuthClient(cfg.issuer), true);
+      } catch { fail(); }
+    };
+    return;
+  }
   const query = new URLSearchParams(location.search);
   const one = key => query.getAll(key).length === 1 ? query.get(key) : null;
   if (!one("sig")) return fail();
@@ -161,13 +204,20 @@ async function start() {
   el("resource").textContent = cfg.resource;
   el("scopes").textContent = scopes.join(", ");
   el("details").hidden = false;
-  bind("switch", async () => {
-    // End this QA login only. Start a fresh signed request from ChatGPT.
-    const result = await auth.signOut();
-    if (!result.error) fail("Nivoaka tao amin’ny Nanou QA ianao. Sokafy indray ny connexion ao amin’ny ChatGPT raha hampiasa kaonty hafa.");
-    return result;
-  });
-  bind("allow", () => auth.oauth2.consent({ accept: true }));
-  bind("deny", () => auth.oauth2.consent({ accept: false }));
+  // Abandon this request before choosing a different account. Do not log
+  // out the owner or revoke an existing connection as a side effect.
+  el("switch").hidden = false;
+  el("switch").onclick = () => location.replace("/");
+  const respond = async accept => {
+    const active = await currentSession(auth);
+    if (!active?.user?.id || active.user.id !== session.data.user.id ||
+        !active.session?.id || active.session.id !== session.data.session?.id) {
+      fail("Niova ny session. Avereno avy ao amin’ny ChatGPT ny fangatahana.");
+      return {cancelled: true};
+    }
+    return auth.oauth2.consent({accept});
+  };
+  bind("allow", () => respond(true));
+  bind("deny", () => respond(false));
 }
 start().catch(() => fail());
