@@ -18,7 +18,12 @@ Auth base URL. RENDER_EXTERNAL_URL provides the public origin. Keep the service 
 After explicit approval, set NANOU_QA_ACCOUNTS privately to one or two comma-separated account IDs from
 commercial_store.account_id using this issuer and individually approved
 immutable Neon user IDs. Never authorize by email, login domain or a client
-parameter. Only Google login is used. Keep localhost and password login off.
+parameter. For pre-provisioned QA users, use the Neon email OTP screen. Enable the
+email provider with OTP verification, require verified emails, disable new
+sign-ups and keep localhost off. The page does not accept passwords. Codes go
+directly to Neon using its SDK. Never log, share or store codes. A social
+login may return account_not_linked for pre-created users. Do not bind a
+Google profile by an email match or change the verification flag manually.
 
 Configure the service's exact HTTPS origin as trusted in Neon. Use /auth/login,
  /auth/consent and /mcp on that origin. Enable CIMD, leave legacy dynamic
