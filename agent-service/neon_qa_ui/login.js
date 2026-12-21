@@ -148,11 +148,18 @@ async function start() {
   const cfg = await (await fetch("/auth/config", { cache: "no-store" })).json();
   const scopes = (one("scope") || "").split(/\s+/).filter(Boolean);
   const redirect = new URL(one("redirect_uri"));
+  // Neon has a single hosted login and consent UI for this QA issuer.
+  // Share only that UI. Each MCP verifier still checks its own exact audience.
+  const resource = one("resource");
+  const candidate = "https://nanou-browser-oauth-qa-rc1.onrender.com/mcp";
+  const rcFlow = location.origin === "https://nanou-browser-oauth-qa.onrender.com" &&
+    cfg.issuer === "https://ep-floral-haze-bft0dsbs.neonauth.c-5.us-west-2.aws.neon.tech/nanou_qa_auth/auth" &&
+    resource === candidate;
   const path = new URL(cfg.client).pathname;
   const callback = path === "/oauth/client.json"
     ? "https://chatgpt.com/connector_platform_oauth_redirect"
     : "https://chatgpt.com/connector/oauth/" + path.split("/")[2];
-  if (one("redirect_uri") !== callback || redirect.href !== callback || one("client_id") !== cfg.client || one("resource") !== cfg.resource ||
+  if (one("redirect_uri") !== callback || redirect.href !== callback || one("client_id") !== cfg.client || (!rcFlow && resource !== cfg.resource) ||
       cfg.resource !== location.origin + "/mcp" || redirect.origin !== "https://chatgpt.com" ||
       redirect.username || redirect.password || !scopes.includes("openid") ||
       scopes.some(x => !["openid", "email", "offline_access"].includes(x))) return fail();
@@ -201,7 +208,10 @@ async function start() {
     (scopes.includes("offline_access") ? " Afaka manavao ny fidirana na tsy eo aza ianao." : "");
   el("client").textContent = client.client_name || cfg.client;
   el("hosts").textContent = hosts.join(", ");
-  el("resource").textContent = cfg.resource;
+  el("resource").textContent = resource;
+  if (rcFlow) {
+    el("message").textContent = "Nanou Browser Free RC1: afaka mamaky example.org sy example.com i ChatGPT. Afaka mitahiry profil voafina 24 ora raha angatahinao. Jereo ny zo eto ambany.";
+  }
   el("scopes").textContent = scopes.join(", ");
   el("details").hidden = false;
   // Abandon this request before choosing a different account. Do not log
