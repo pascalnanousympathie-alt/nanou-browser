@@ -52,7 +52,9 @@ class ReadOnlyPool(PublicBrowserPool):
             self.phase = "response"
             if response.status == 200 and response.headers.get("content-type", "").startswith("text/html"):
                 self.phase = "render"
-                return await route.fulfill(status=200, body=await response.body(), headers={
+                body = await response.body()
+                self.expected_body = b"example domain" in body.lower()
+                return await route.fulfill(status=200, body=body, headers={
                     "content-type": "text/html; charset=utf-8",
                     "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
                     "referrer-policy": "no-referrer",
@@ -68,7 +70,15 @@ async def check(url):
         session = await pool.create(url)
         pool.phase = "snapshot"
         snapshot = await pool.snapshot(session.session_id)
-        return snapshot["url"] == url and "Example Domain" in snapshot["text"]
+        if snapshot["url"] != url:
+            return "url-mismatch"
+        if not getattr(pool, "expected_body", False):
+            return "unexpected-https-body"
+        if not snapshot["text"].strip():
+            return "empty-page"
+        if "example domain" not in " ".join(snapshot["text"].split()).casefold():
+            return "unexpected-page"
+        return True
     except Exception:
         return pool.phase
     finally:
@@ -85,7 +95,7 @@ def probe_app():
                 *(check(url) for url in sorted(PAGES)), return_exceptions=True), 50)
             count = sum(value is True for value in outcomes)
             result.update(completed=count, chromium="passed" if count == 2 else "failed",
-                          checks=["ok" if x is True else x if type(x) is str else "content-or-cleanup"
+                          checks=["ok" if x is True else x if type(x) is str else "cleanup"
                                   for x in outcomes])
         except asyncio.TimeoutError:
             result.update(chromium="timeout")
