@@ -70,3 +70,27 @@ def test_title_alone_cannot_prove_navigation(monkeypatch, body, expected):
     monkeypatch.setattr(rc, "ReadOnlyPool", lambda: pool)
     assert asyncio.run(rc.check(url)) == expected
     pool.close_all.assert_awaited_once()
+
+
+def test_profile_bound_to_account_and_authenticated():
+    import os
+    from cryptography.exceptions import InvalidTag
+    vault = rc.profiles.Checkpoints(None, os.urandom(32), rc.PAGES)
+    state = {"url": "https://example.org/", "storage": {"cookies": [], "origins": []}}
+    blob = vault.encode("a", state)
+    assert vault.decode("a", blob) == state
+    with pytest.raises(InvalidTag):
+        vault.decode("b", blob)
+    with pytest.raises(InvalidTag):
+        vault.decode("a", blob[:-1] + bytes([blob[-1] ^ 1]))
+    with pytest.raises(ValueError):
+        vault.encode("a", dict(state, url="http://127.0.0.1/"))
+    assert "error" in asyncio.run(rc.profiles.perform(None, vault, "restore"))
+
+
+def test_restricted_mcp_closed_until_checked():
+    from free_rc_check import guarded
+    app = guarded(None, {"test": "starting"})
+    client = TestClient(app)
+    assert client.post("/mcp").status_code == 503
+    assert client.get("/healthz").json()["test"] == "starting"

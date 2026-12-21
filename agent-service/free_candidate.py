@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 import neon_qa as qa
+import free_checkpoints as profiles
 from postgres_sandbox import PostgresSandboxLedger
 from public_browser_pool import PublicBrowserPool
 
@@ -29,7 +30,13 @@ class ReadOnlyPool(PublicBrowserPool):
     async def create(self, url):
         # Limit CPU spikes while keeping already opened sessions independent.
         async with _startup:
-            return await super().create(url)
+            restore = profiles._restore.get()
+            if restore is None:
+                return await super().create(url)
+            ctx = profiles.PRINCIPAL.get()
+            if not ctx or restore[0] != ctx.account or restore[1]["url"] != url:
+                raise ValueError("Profile unavailable")
+            return await self._create(url, storage_state=restore[1]["storage"])
 
     async def _approved_url(self, url):
         if url not in PAGES:
@@ -166,6 +173,12 @@ def create_app():
         raise RuntimeError("Two distinct QA accounts required")
     pilot = qa.Pilot(env["NANOU_QA_ISSUER"], env["RENDER_EXTERNAL_URL"], env.get("NANOU_QA_CLIENT", qa.CHATGPT), pins)
     ledger = ledger_for(env["NANOU_RC_DATABASE"])
-    mcp, _, _ = qa.create_public_mcp_app(qa.NeonPilotVerifier(pilot), FreeGate(ledger),
+    store = profiles.Checkpoints(ledger, bytes.fromhex(env["NANOU_RC_KEY"]), PAGES)
+    store.purge()
+    mcp, sdk, runtime = qa.create_public_mcp_app(qa.NeonPilotVerifier(pilot), FreeGate(ledger),
                                         ReadOnlyPool, max_accounts=2, idle_seconds=300)
-    return qa.PilotApp(pilot, mcp, TemporaryDirectory(prefix="free-rc-"))
+    profiles.register(sdk, runtime, store)
+    app = qa.PilotApp(pilot, mcp, TemporaryDirectory(prefix="free-rc-"))
+    import free_rc_check
+    result = free_rc_check.install(mcp.inner, runtime, store, PAGES)
+    return free_rc_check.guarded(app, result)
